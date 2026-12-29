@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NIGHTFALL PROTOCOL</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./css/fonts.css">
+<link rel="stylesheet" href="./css/styles.css">
+<!-- source build: needs a small web server. Opened straight from disk, hand over to the packaged game -->
+<script>if (location.protocol === 'file:') location.replace('Nightfall Protocol.html');</script>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/" } }
+</script>
+</head>
+<body>
+<canvas id="view" tabindex="0"></canvas>
+
+<div id="sun" aria-hidden="true"></div>
+<div id="hud">
+  <div id="arcs"><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="fear-vig" aria-hidden="true"></div>
+  <div id="reticle"><i class="d"></i><i class="u"></i><i class="b"></i><i class="l"></i><i class="r"></i><div class="ring"></div></div>
+  <div id="hitmark"></div>
+
+  <div id="clock" class="panel">
+    <div class="clock-top"><span class="t"></span><span class="v"></span></div>
+    <div class="compass-wrap"><canvas id="compass" width="680" height="64"></canvas></div>
+  </div>
+
+  <div id="lead" class="panel"><kbd>J</kbd><span></span></div>
+  <div id="signal" class="panel"><div><span>SIGNAL</span><b>0%</b></div><p><i></i></p></div>
+  <div id="note" class="panel"><b></b><p></p></div>
+
+  <div id="gen" class="panel">
+    <div class="gen-row">
+      <span class="gen-lbl">
+        <svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2v4M5.6 5.6l2.8 2.8M18.4 5.6l-2.8 2.8M8 14a4 4 0 1 1 8 0v4H8z"/><path d="M9 21h6"/></svg>
+        SHELTER UV
+      </span>
+      <span><b>100%</b><span class="gen-tag">LOW</span></span>
+    </div>
+    <div class="gen-bar"><span></span></div>
+  </div>
+
+  <div id="muted" class="panel hidden">
+    <svg class="ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>
+    <span>AUDIO MUTED [M]</span>
+  </div>
+
+  <div id="feed" class="panel"></div>
+  <div id="banner" class="panel"><h2></h2><p></p></div>
+  <div id="dialogue" class="panel" aria-live="polite">
+    <div class="dlg-spk"><i class="dlg-dot"></i><span></span></div>
+    <p class="dlg-txt"></p>
+  </div>
+
+  <div id="prompt" class="panel">
+    <div class="pr-box">
+      <div class="pr-cap">
+        <svg class="pr-ring" viewBox="0 0 40 40" aria-hidden="true"><circle class="pr-track" cx="20" cy="20" r="16.5"/><circle class="pr-fill" cx="20" cy="20" r="16.5"/></svg>
+        <kbd>E</kbd>
+      </div>
+      <span class="pr-txt"></span>
+    </div>
+  </div>
+
+  <div id="vitals" class="panel">
+    <div class="bar h">
+      <span class="lbl"><svg class="ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>HEALTH</span>
+      <div class="track"><b></b></div>
+      <span class="val">100</span>
+    </div>
+    <div class="bar s">
+      <span class="lbl"><svg class="ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>STAMINA</span>
+      <div class="track"><b></b></div>
+      <span class="val">100</span>
+    </div>
+    <div class="bar b">
+      <span class="lbl"><svg class="ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="7" width="18" height="10" rx="1"/><path d="M22 10v4"/></svg>BATTERY</span>
+      <div class="track"><b></b></div>
+      <span class="val">100</span>
+    </div>
+    <div id="kit">
+      <div class="kit-item" data-kit="med">
+        <svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="1"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M12 10v6M9 13h6"/></svg>
+        <div class="kit-meta"><b id="k-med">0</b><span class="kit-key">MED [H]</span></div>
+      </div>
+      <div class="kit-item" data-kit="flare">
+        <svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M5 19l8-8 3 3-8 8z"/><path d="M15 9l4-4M14 5l1-3M19 10l3-1"/></svg>
+        <div class="kit-meta"><b id="k-flare">0</b><span class="kit-key">FLARE [G]</span></div>
+      </div>
+      <div class="kit-item" data-kit="scrap">
+        <svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><polygon points="12 3 20 7.5 20 16.5 12 21 4 16.5 4 7.5"/><circle cx="12" cy="12" r="3"/></svg>
+        <div class="kit-meta"><b id="k-scrap">0</b><span class="kit-key">SCRAP</span></div>
+      </div>
+      <div class="kit-item" data-kit="parts">
+        <svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9 10h.01M15 10h.01M9 15h6"/></svg>
+        <div class="kit-meta"><b id="k-parts">0</b><span class="kit-key">PARTS</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="arms" class="panel" data-wpn="pipe">
+    <div class="arms-top">
+      <div class="n"></div>
+      <svg class="wpn-svg wpn-pipe" width="48" height="18" viewBox="0 0 64 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M6 15h40l5-5h6v5h-4l-5 5H6z" fill="currentColor" fill-opacity=".22"/>
+        <path d="M10 14v5M15 14v5M20 14v5M43 13v7"/>
+      </svg>
+      <svg class="wpn-svg wpn-pistol" width="42" height="18" viewBox="0 0 64 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M12 5h38v6H28l-4 10H14l3-10h-5z" fill="currentColor" fill-opacity=".22"/>
+        <path d="M27 11v4h6"/>
+      </svg>
+      <svg class="wpn-svg wpn-shotgun" width="56" height="18" viewBox="0 0 64 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M4 13l12-4h44v3H28l-2 3-11 5-11-1z" fill="currentColor" fill-opacity=".22"/>
+        <path d="M31 12h18v3H31zM26 12v4h4"/>
+      </svg>
+    </div>
+    <div class="ammo-wrap"><span class="ammo-flag">LOW</span><div class="a"></div></div>
+    <div class="arms-foot">
+      <div class="slots"><span data-slot="pipe">1</span><span data-slot="pistol">2</span><span data-slot="shotgun">3</span></div>
+      <span class="cam-tag">VIEW <span id="cam">1P</span></span>
+    </div>
+  </div>
+</div>
+
+<section id="title" class="screen">
+  <div class="screen-inner">
+    
+    <h1>NIGHTFALL<span>PROTOCOL</span></h1>
+    <p class="lede">In nineteen days the army burns this district, because nobody inside has answered the radio. Find the four missing pieces. Make the call. When the siren sounds, get back under the lights.</p>
+    <div class="row"><button class="btn" id="cont" data-last hidden>Continue<em></em></button><button class="btn" id="play" data-fresh disabled>Building the district…</button></div>
+    <div class="opts" role="group" aria-label="Graphics"><span>Graphics</span><button data-q="low">Low</button><button data-q="medium">Medium</button><button data-q="high">High</button><i class="gap"></i><button data-mb>Motion blur</button><button data-snd title="Shortcut: M">Sound on</button></div>
+    <div class="keys">
+      <div class="key-grp"><h3>Move</h3><ul>
+        <li><kbd>W A S D</kbd><span>Move</span></li>
+        <li><kbd>Shift</kbd><span>Sprint (loud)</span></li>
+        <li><kbd>C / Ctrl</kbd><span>Crouch (quiet)</span></li>
+        <li><kbd>Space</kbd><span>Jump / vault</span></li>
+      </ul></div>
+      <div class="key-grp"><h3>Fight</h3><ul>
+        <li><kbd>LMB</kbd><span>Attack / fire</span></li>
+        <li><kbd>RMB</kbd><span>Aim</span></li>
+        <li><kbd>R</kbd><span>Reload</span></li>
+        <li><kbd>1 2 3</kbd><span>Weapons</span></li>
+      </ul></div>
+      <div class="key-grp"><h3>Survive</h3><ul>
+        <li><kbd>E</kbd><span>Interact</span></li>
+        <li><kbd>F</kbd><span>Flashlight</span></li>
+        <li><kbd>G</kbd><span>Throw flare</span></li>
+        <li><kbd>H</kbd><span>Use medkit</span></li>
+        <li><kbd>J / Tab</kbd><span>Journal and map</span></li>
+      </ul></div>
+      <div class="key-grp"><h3>System</h3><ul>
+        <li><kbd>V</kbd><span>1st / 3rd person</span></li>
+        <li><kbd>Q</kbd><span>Swap shoulder</span></li>
+        <li><kbd>M</kbd><span>Mute audio</span></li>
+        <li><kbd>P / Esc</kbd><span>Pause</span></li>
+      </ul></div>
+    </div>
+  </div>
+</section>
+
+<section id="pause" class="screen hidden">
+  <div class="screen-inner">
+    <div class="stamp">FIELD TELEMETRY // SUSPENDED</div>
+    <h1>PAUSED</h1>
+    <p class="lede">The city holds its breath. It will not hold it for long.</p>
+    <div class="row"><button class="btn" id="resume">Resume</button><button class="btn alt" data-last hidden>Last checkpoint<em></em></button><button class="btn alt" id="quit" data-fresh>Restart from day 1</button></div>
+    <div class="opts" role="group" aria-label="Graphics"><span>Graphics</span><button data-q="low">Low</button><button data-q="medium">Medium</button><button data-q="high">High</button><i class="gap"></i><button data-mb>Motion blur</button><button data-snd title="Shortcut: M">Sound on</button></div>
+    <div class="keys">
+      <div class="key-grp"><h3>Move</h3><ul>
+        <li><kbd>W A S D</kbd><span>Move</span></li>
+        <li><kbd>Shift</kbd><span>Sprint (loud)</span></li>
+        <li><kbd>C / Ctrl</kbd><span>Crouch (quiet)</span></li>
+        <li><kbd>Space</kbd><span>Jump / vault</span></li>
+      </ul></div>
+      <div class="key-grp"><h3>Fight</h3><ul>
+        <li><kbd>LMB</kbd><span>Attack / fire</span></li>
+        <li><kbd>RMB</kbd><span>Aim</span></li>
+        <li><kbd>R</kbd><span>Reload</span></li>
+        <li><kbd>1 2 3</kbd><span>Weapons</span></li>
+      </ul></div>
+      <div class="key-grp"><h3>Survive</h3><ul>
+        <li><kbd>E</kbd><span>Interact</span></li>
+        <li><kbd>F</kbd><span>Flashlight</span></li>
+        <li><kbd>G</kbd><span>Throw flare</span></li>
+        <li><kbd>H</kbd><span>Use medkit</span></li>
+        <li><kbd>J / Tab</kbd><span>Journal and map</span></li>
+      </ul></div>
+      <div class="key-grp"><h3>System</h3><ul>
+        <li><kbd>V</kbd><span>1st / 3rd person</span></li>
+        <li><kbd>Q</kbd><span>Swap shoulder</span></li>
+        <li><kbd>M</kbd><span>Mute audio</span></li>
+        <li><kbd>P / Esc</kbd><span>Pause</span></li>
+      </ul></div>
+    </div>
+  </div>
+</section>
+
+<section id="over" class="screen hidden">
+  <div class="screen-inner">
+    <div class="stamp">INCIDENT REPORT // SIGNAL LOST</div>
+    <h1>YOU DIED</h1>
+    <p class="lede" id="epitaph"></p>
+    <div class="stats">
+      <div class="stat-lead"><b id="s-nights">0</b><span>NIGHTS SURVIVED</span></div>
+      <div class="stat-grid">
+        <div class="stat-cell"><b id="s-kills">0</b><span>KILLS</span></div>
+        <div class="stat-cell"><b id="s-heads">0</b><span>HEADSHOTS</span></div>
+        <div class="stat-cell"><b id="s-time">0:00</b><span>THIS RUN</span></div>
+        <div class="stat-cell"><b id="s-best">0:00</b><span>BEST TIME<em class="best-flag">NEW</em></span></div>
+      </div>
+    </div>
+    <div class="row"><button class="btn" id="again" data-last>Last checkpoint<em></em></button><button class="btn alt" id="fresh" data-fresh>Restart from day 1</button></div>
+  </div>
+</section>
+
+<section id="won" class="screen hidden">
+  <div class="screen-inner">
+    <h1>THEY HEARD YOU</h1>
+    <p class="lede" id="w-line"></p>
+    <div class="stats">
+      <div class="stat-lead"><b id="w-day">0</b><span>THE DAY YOU CALLED</span></div>
+      <div class="stat-grid">
+        <div class="stat-cell"><b id="w-help">0</b><span>DOORS HELPED</span></div>
+        <div class="stat-cell"><b id="w-clues">0</b><span>CLUES FOUND</span></div>
+        <div class="stat-cell"><b id="w-kills">0</b><span>KILLS</span></div>
+        <div class="stat-cell"><b id="w-time">0:00</b><span>TIME PLAYED</span></div>
+      </div>
+    </div>
+    <div class="row"><button class="btn" id="w-new" data-fresh>Play again</button></div>
+  </div>
+</section>
+
+<section id="purged" class="screen hidden">
+  <div class="screen-inner">
+    <h1>NOBODY ANSWERED</h1>
+    <p class="lede">At dawn on day twenty the planes burned District Four. As far as the army knew, it was empty. <span id="p-miss"></span></p>
+    <div class="row"><button class="btn" id="p-last" data-last>Last checkpoint<em></em></button><button class="btn alt" data-week>Go further back<em></em></button><button class="btn alt" data-fresh>Restart from day 1</button></div>
+  </div>
+</section>
+
+<section id="journal" class="screen hidden" aria-label="Journal">
+  <div class="book">
+    <div class="page"><canvas id="j-map" width="760" height="760" aria-label="Map of the district"></canvas></div>
+    <div class="page">
+      <header><h2>What I know</h2><span id="j-day"></span></header>
+      <h3>Where to look</h3><ul id="j-leads"></ul>
+      <h3>The radio</h3><ul id="j-radio"></ul>
+      <h3>Clues <span id="j-n"></span></h3><ul id="j-clues"></ul>
+      <button class="btn" id="j-close">Close (J)</button>
+    </div>
+  </div>
+</section>
+<div id="white" aria-hidden="true"></div>
+<div id="err" class="hidden"></div>
+<noscript>NIGHTFALL PROTOCOL needs JavaScript and WebGL 2.</noscript>
+<script>
+// If the game code cannot load, say so instead of leaving a dead button.
+window.addEventListener('error', function (e) {
+  if (window.__npReady) return;
+  var el = document.getElementById('err'); el.classList.remove('hidden');
+  el.textContent = 'The game could not start: ' + (e.message || 'its files are missing. Download the whole folder again');
+}, true);
+</script>
+
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
