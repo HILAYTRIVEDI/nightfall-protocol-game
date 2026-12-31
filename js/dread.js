@@ -5,6 +5,7 @@ import { BoxG, CylG, DR, groundH, kerbDist, loft, merge, setDR } from './geometr
 import { M, TILE, bodyMat, mat } from './materials.js';
 import { Rig, hash3, lump } from './rig.js';
 import { Tex } from './textures.js';
+import { corpseMaterial, zombieGeo } from './camp/zombie-body.js';
 import { World } from './world.js';
 
 /* ============================================================================
@@ -95,12 +96,12 @@ Object.assign(World.prototype, {
   dreadTilt(x, y, z, rx, ry, rz, fn) { const B = this.B, k = B.m.clone(); B.m.multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ')).setPosition(x, y, z)); fn(); B.m = k; },
   /** Linen over a body lying along local x, head at +x. o: empty, feet, y, col, seep, tight (body bag) */
   dreadShroud(x, z, yaw, o = {}) {
-    const B = this.B, r = this.r, y0 = o.y ?? 0, L = o.L || (o.bag ? 2.02 : 2.2), W = o.bag ? .68 : 1.0, nu = o.bag ? 30 : 36, nv = o.bag ? 14 : 20, fk = o.bag ? 1 : 1.25, fu = Math.round(nu * fk), fv = Math.round(nv * fk), slope = o.bag ? 3.6 : 2.3, sd = r() * 40, tw = (r() - .5) * .05, E = [], e = (u, v, a, b, h) => E.push([u, v + tw * u, a, b, h]);
+    const B = this.B, r = this.r, y0 = o.y ?? 0, L = o.L || 2.2, W = 1.0, nu = 36, nv = 20, fk = 1.1, fu = Math.round(nu * fk), fv = Math.round(nv * fk), slope = 2.5, sd = r() * 40, tw = (r() - .5) * .05, E = [], e = (u, v, a, b, h) => E.push([u, v + tw * u, a, b, h]);
     if (!o.empty) { const g = .92 + r() * .16; e(.80, r() * .06 - .03, .125, .105, .235); e(.86, 0, .045, .035, .255); e(.44, 0, .30, .235, .245 * g); e(.12, 0, .30, .19, .205 * g); e(-.10, 0, .24, .20, .215 * g); for (const s of [-1, 1]) { const sp = .09 + r() * .05; for (let k = 0; k <= 6; k++) e(-.18 - k * .11, s * (sp + k * .006), .11, .085 - k * .004, .175 - k * .008 + (k === 3 ? .018 : 0)); { const q = r(); if (!o.L) e(-.93, s * (sp + .05), .07, .06, .235 - q * .03); } e(.30, s * .27, .34, .055, .10); } }
-    const body = (u, v) => { let h = 0; for (const [a, b, ru, rv, H1] of E) { const H = o.bag ? H1 * 1.28 : H1; const q = ((u - a) / ru) ** 2 + ((v - b) / rv) ** 2; if (q < 1) h = Math.max(h, H * Math.sqrt(1 - q)); } return h; }, U = (i) => (i / nu - .5) * L, V = (j) => (j / nv - .5) * W, H0 = [], Hh = []; for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) H0.push(body(U(i), V(j)));
+    if (o.bag) { this.wrapBody(x, y0 || this.dreadY(x, z), z, yaw, sd, { bag: 1, mt: 'carpaint', col: 0x4a5054 }); return; }
+    const body = (u, v) => o.empty ? 0 : this.bodyTop(u, v), U = (i) => (i / nu - .5) * L, V = (j) => (j / nv - .5) * W, H0 = [], Hh = []; for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) H0.push(body(U(i), V(j)));
     const S = []; H0.forEach((h, k) => { if (h > .03) S.push([U(k % (nu + 1)), V(Math.floor(k / (nu + 1))), h]); }); for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) { let h = 0; for (const [u, v, q] of S) h = Math.max(h, q - Math.hypot(U(i) - u, V(j) - v) * slope); Hh.push(h); } const at = (i, j) => Hh[clamp(j, 0, nv) * (nu + 1) + clamp(i, 0, nu)], bi = (x, y) => { x = clamp(x, 0, nu); y = clamp(y, 0, nv); const i = Math.min(nu - 1, Math.floor(x)), j = Math.min(nv - 1, Math.floor(y)); return lerp(lerp(at(i, j), at(i + 1, j), x - i), lerp(at(i, j + 1), at(i + 1, j + 1), x - i), y - j); }, field = (i, j) => { const x = i / fk, y = j / fk; let h = bi(x, y) * 2; for (const [a, b] of [[.7, 0], [-.7, 0], [0, .7], [0, -.7]]) h += bi(x + a, y + b); return h / 6; };
-    B.at(x, y0 || 0, z, yaw, () => { const w = new V3(); B.grid(o.bag ? 'carpaint' : 'cloth', fu, fv, (i, j0) => { const j = fv - j0, ed = Math.min(i, fu - i, j, fv - j), h = field(i, j); let u = U(i / fk), v = V(j / fk); const f = 1 - Math.abs(2 * lump(u * 3.4 + sd, v * 5.5, sd) - 1), f2 = 1 - Math.abs(2 * lump(u * 8 + sd, v * 6, 4) - 1); let y = h + (o.empty ? .055 : o.bag ? .008 : .020) * f * f * f + .010 * f2 * f2 + .008; if (o.empty) { const t = sstep(.25, .62, u + v * .3); y += t * .10 * (.4 + f); u -= t * .34; v += t * .18 * Math.sin(u * 5); } if (ed === 0) { y = o.bag ? .004 : .004 + f * .02; } if (ed < 2 && !o.bag) { u += (lump(v * 4 + sd, i ? 1 : 9, 2) - .5) * .12; v += (lump(u * 3 + sd, j ? 3 : 7, 6) - .5) * .13; } if (o.bag) { const c = 1 - .28 * Math.pow(Math.abs(u) / (L / 2), 5); v *= c; if (Math.abs(v) < .03 && h > .02) y += .006; } B.world(u, 0, v, w); return [u, y + (y0 ? 0 : this.dreadY(w.x, w.z)) - (y0 && ed === 0 ? .30 : y0 && ed === 1 ? .12 : 0), v]; }, { col: o.col ?? 0xa9a294 });
-      if (o.bag) { B.grid('metal', nu - 2, 1, (i, j) => { const h = at(i + 1, nv / 2); B.world(U(i + 1), 0, 0, w); return [U(i + 1), Math.max(.03, h * .97) + .022 + (y0 ? 0 : this.dreadY(w.x, w.z)), (.5 - j) * .018]; }, { col: 0x8a8880 }); B.world(-.8, 0, .1, w); B.box('cloth', -.92, .2 + (y0 ? 0 : this.dreadY(w.x, w.z)), .07, .07, .002, .11, { col: 0xcac2a8, tilt: [.2, .5, -.5], flat: 1 }); } });
+    B.at(x, y0 || 0, z, yaw, () => { const w = new V3(); B.grid('cloth', fu, fv, (i, j0) => { const j = fv - j0, ed = Math.min(i, fu - i, j, fv - j), h = field(i, j); let u = U(i / fk), v = V(j / fk); const f = 1 - Math.abs(2 * lump(u * 3.4 + sd, v * 5.5, sd) - 1), f2 = 1 - Math.abs(2 * lump(u * 8 + sd, v * 6, 4) - 1); let y = h + (o.empty ? .055 : .020) * f * f * f + .010 * f2 * f2 + .008; if (o.empty) { const t = sstep(.25, .62, u + v * .3); y += t * .10 * (.4 + f); u -= t * .34; v += t * .18 * Math.sin(u * 5); } if (ed === 0) y = .004 + f * .02; if (ed < 2) { u += (lump(v * 4 + sd, i ? 1 : 9, 2) - .5) * .12; v += (lump(u * 3 + sd, j ? 3 : 7, 6) - .5) * .13; } B.world(u, 0, v, w); return [u, y + (y0 ? 0 : this.dreadY(w.x, w.z)) - (y0 && ed === 0 ? .30 : y0 && ed === 1 ? .12 : 0), v]; }, { col: new THREE.Color(o.col ?? 0xa9a294).multiplyScalar(y0 && this.dreadPJ.room(x, z) ? 2 : 1) }); });
     if (o.seep) { const c = Math.cos(yaw), s = Math.sin(yaw); for (const [u, v, q, a] of o.seep) this.dreadPJ.add('seep', [x + c * u + s * v, (y0 || this.dreadY(x, z)) + .14, z - s * u + c * v], [0, 1, 0], [c, 0, -s], q, q, { mats: ['cloth'], depth: .3, a: a ?? .9, face: .5, off: .002 }); }
   },
   /** Planks nailed across an opening. Wall plane through (x,z) with outward normal (nx,nz). */
@@ -116,11 +117,111 @@ Object.assign(World.prototype, {
   dreadCase(x, z, yaw, col, o = {}) { const B = this.B, y = this.dreadY(x, z), up = o.up; this.dreadTilt(x, y + (up ? 0 : .002), z, 0, yaw, 0, () => { const w = .66, h = .44, d = .21; if (o.open) { B.box('cloth', 0, 0, 0, w, .1, h, { col, bevel: .03 }); B.box('cloth', 0, .085, 0, w - .07, .02, h - .07, { col: 0x2a2622, flat: 1 }); B.box('cloth', 0, .02, -h * .72, w, h, .1, { col, bevel: .03, tilt: [-.32, 0, 0] }); } else { if (up) B.box('cloth', 0, .03, 0, w * .66, .62, d, { col, bevel: .04 }); else B.box('cloth', 0, 0, 0, w, d, h, { col, bevel: .04 }); const dk = 0x1c1a18; if (up) { for (const s of [-1, 1]) { B.box('cloth', s * .13, .03, 0, .035, .625, d + .008, { col: dk, flat: 1 }); B.cyl('metal', s * .1, .78, -.06, .007, .007, .3, 0x9a9a94, 5); B.cyl('rubber', s * .17, .03, 0, .03, .03, .04, 0xffffff, 8, 0, PI / 2); } B.box('rubber', 0, .92, -.06, .24, .025, .03, { bottom: true }); } else { for (const s of [-1, 1]) B.box('cloth', s * .2, 0, 0, .035, d + .006, h + .008, { col: dk, flat: 1 }); B.beam('rubber', new V3(-.08, d / 2, h / 2 + .03), new V3(.08, d / 2, h / 2 + .03), .012, .012, 0xffffff); } } }); },
   dreadCloth(x, z, s, col, y, hk = 1) { const B = this.B, sd = this.r() * 50, w = new V3(); B.at(x, 0, z, this.r() * 6, () => B.grid('cloth', 9, 9, (i, j) => { const u = i / 4.5 - 1, v = 1 - j / 4.5, q = Math.hypot(u, v), k = .75 + lump(u * 2 + sd, v * 2, 1) * .6, f = 1 - Math.abs(2 * lump(u * 2.6 + sd, v * 2.6, 5) - 1); const X = u * s * k * (1 - .15 * Math.abs(v)), Z = v * s * k * .8; B.world(X, 0, Z, w); return [X, (y ?? this.dreadY(w.x, w.z)) + Math.max(.003, (1 - q * q * .8) * .055 * hk + f * f * .05 * hk * (1 - q * .5)) * Math.min(1, s * 3), Z]; }, { col })); },
   dreadShoe(x, z, yaw, col, o = {}) { const B = this.B, g = this.dreadSho || (this.dreadSho = loft([[0, .026, .03, 0, .035], [.02, .036, .05, 0, .05], [.07, .037, .055, 0, .055], [.115, .036, .040, 0, .042], [.17, .045, .030, 0, .032], [.235, .043, .024, 0, .026], [.272, .022, .014, 0, .018]], 10)); this.dreadTilt(x, (o.y ?? this.dreadY(x, z)) + (o.side ? .042 : .008), z, 0, yaw, o.side ? 1.45 : 0, () => { B.geo('cloth', g, 0, 0, 0, PI / 2, 0, 0, 1, 1, -1, col); B.box('rubber', 0, -.006, .14, .086, .016, .272, { bevel: .006, bottom: true }); B.geo('rubber', CylG(.026, .03, .008, 10), 0, .104, .045, .16, 0, 0, 1, 1, 1.2, 0xffffff); }); },
-  dreadChair(x, z, rx, yaw, rz, dy = 0, col = 0x9a7f62) { const B = this.B; this.dreadTilt(x, this.dreadY(x, z) + dy, z, rx, yaw, rz, () => { for (const a of [-1, 1]) for (const b of [-1, 1]) B.box('wood', a * .18, 0, b * .18, .035, b < 0 ? .92 : .45, .035, { col, bevel: .006, bottom: true }); B.box('wood', 0, .44, 0, .43, .03, .43, { col, bevel: .01, bottom: true }); for (const y of [.6, .74, .87]) B.box('wood', 0, y, -.18, .34, .055, .018, { col, bevel: .005, bottom: true }); for (const s of [-1, 1]) B.box('wood', s * .18, .2, 0, .02, .025, .34, { col, flat: 1, bottom: true }); }); },
-  dreadTable(x, z, rx, yaw, rz, dy, L = 1.3) { const B = this.B, col = 0x8a745a; this.dreadTilt(x, this.dreadY(x, z) + dy, z, rx, yaw, rz, () => { B.box('wood', 0, .72, 0, L, .035, .74, { col, bevel: .01, bottom: true }); for (const a of [-1, 1]) { for (const b of [-1, 1]) B.box('wood', a * (L / 2 - .07), 0, b * .29, .055, .72, .055, { col, bevel: .008, bottom: true }); B.box('wood', a * (L / 2 - .07), .62, 0, .03, .1, .56, { col, flat: 1, bottom: true }); } B.box('wood', 0, .62, .29, L - .2, .1, .03, { col, flat: 1, bottom: true }); }); },
+  dreadChair(x, z, rx, yaw, rz, dy = 0, col = 0x9a7f62) { const B = this.B; if (this.dreadPJ.room(x, z)) col = new THREE.Color(col).multiplyScalar(2.6); this.dreadTilt(x, this.dreadY(x, z) + dy, z, rx, yaw, rz, () => { for (const a of [-1, 1]) for (const b of [-1, 1]) B.box('wood', a * .18, 0, b * .18, .035, b < 0 ? .92 : .45, .035, { col, bevel: .006, bottom: true }); B.box('wood', 0, .44, 0, .43, .03, .43, { col, bevel: .01, bottom: true }); for (const y of [.6, .74, .87]) B.box('wood', 0, y, -.18, .34, .055, .018, { col, bevel: .005, bottom: true }); for (const s of [-1, 1]) B.box('wood', s * .18, .2, 0, .02, .025, .34, { col, flat: 1, bottom: true }); }); },
+  dreadTable(x, z, rx, yaw, rz, dy, L = 1.3) { const B = this.B, col = new THREE.Color(0x8a745a).multiplyScalar(this.dreadPJ.room(x, z) ? 2.6 : 1); this.dreadTilt(x, this.dreadY(x, z) + dy, z, rx, yaw, rz, () => { B.box('wood', 0, .72, 0, L, .035, .74, { col, bevel: .01, bottom: true }); for (const a of [-1, 1]) { for (const b of [-1, 1]) B.box('wood', a * (L / 2 - .07), 0, b * .29, .055, .72, .055, { col, bevel: .008, bottom: true }); B.box('wood', a * (L / 2 - .07), .62, 0, .03, .1, .56, { col, flat: 1, bottom: true }); } B.box('wood', 0, .62, .29, L - .2, .1, .03, { col, flat: 1, bottom: true }); }); },
   dreadCandles(x, z, n, s, y) { const B = this.B, r = this.r; for (let i = 0; i < n; i++) { const a = r() * TAU, q = s * Math.sqrt(r()), X = x + Math.cos(a) * q, Z = z + Math.sin(a) * q * .5, Y = y ?? this.dreadY(X, Z), h = .015 + r() * r() * .11, R = .018 + r() * .016; B.lod('d', () => { B.lathe('cloth', X, Y, Z, [[R * 2.1, 0], [R * 1.7, .006], [R * 1.05, .010], [R, h], [R * .7, h * .92], [0, h * .8]], 9, new THREE.Color([0xc9bea0, 0xb8ad94, 0x9a4a3c][Math.floor(r() * 3)]).multiplyScalar(1.8)); B.cyl('rubber', X, Y + h * .85 + .008, Z, .0022, .0018, .02, 0xffffff, 4, r() * .6); }); } },
   dreadCrow(x, y, z, yaw, s = 1) { const B = this.B, g = this.dreadCrw || (this.dreadCrw = merge([[loft([[-.17, .012, .008], [-.10, .032, .02], [-.02, .052, .048], [.06, .055, .055, 0, -.01], [.12, .036, .038, 0, -.012], [.15, .034, .036, 0, -.014], [.185, .018, .02, 0, -.02]].reverse(), 9), 0, .09, 0, .95, 0, 0, 0xffffff], [new THREE.ConeGeometry(.011, .055, 5), 0, .205, .175, 1.75, 0, 0, 0xffffff], [BoxG(.05, .006, .13), 0, .02, -.16, -.42, 0, 0, 0xffffff], [CylG(.004, .004, .07, 4), .018, .03, 0, 0, 0, 0, 0xffffff], [CylG(.004, .004, .07, 4), -.018, .03, 0, 0, 0, 0, 0xffffff]])); B.geo('rubber', g, x, y, z, 0, yaw, 0, s, s, s, 0x24262b); },
-  dreadPram(x, z, yaw, rx = 0, dy = 0) { const B = this.B, c = 0x2c3440; this.dreadTilt(x, this.dreadY(x, z) + dy, z, rx, yaw, 0, () => { const N = 9, bw = .2; for (const f of [false, true]) B.grid('cloth', N, 6, (i, j) => { const t = i / N * 2 - 1, a = j / 6 * PI, k = Math.pow(1 - Math.pow(Math.abs(t), 4), .5); return [Math.cos(a) * bw * (.55 + .45 * k), .78 - Math.sin(a) * .25 * k, t * .42]; }, { col: f ? 0x5a554c : c, flip: f }); for (const f of [false, true]) B.grid('cloth', 8, 6, (i, j) => { const a = i / 8 * PI, t = j / 6, b = t * 1.75; const w = (.21 + .012 * Math.sin(j * PI)); return [Math.cos(a) * w, .78 + Math.sin(a) * .33 * Math.cos(b * .72), -.10 - Math.sin(b * .9) * .34 * (.35 + .65 * Math.sin(a)) - t * .02]; }, { col: f ? 0x1c2028 : c, flip: !f }); const T = new THREE.TorusGeometry(.13, .011, 5, 18), V = (a) => new V3(...a); for (const s of [-1, 1]) { for (const q of [-.3, .3]) { B.geo('rubber', T, s * .22, .14, q, 0, PI / 2, 0, 1, 1, 1, 0xffffff); for (let k = 0; k < 4; k++) { const a = k * PI / 4, u = .125; B.beam('metal', V([s * .22, .14 + Math.sin(a) * u, q + Math.cos(a) * u]), V([s * .22, .14 - Math.sin(a) * u, q - Math.cos(a) * u]), .002, .002, 0x9a9a94, 3); } } B.beam('metal', V([s * .2, .14, -.3]), V([s * .19, .62, .3]), .009, .009, 0x8a8a84, 5); B.beam('metal', V([s * .2, .14, .3]), V([s * .19, .62, -.28]), .009, .009, 0x8a8a84, 5); B.beam('metal', V([s * .19, .62, .3]), V([s * .19, 1.02, .62]), .009, .009, 0x8a8a84, 5); } for (const q of [-.3, .3]) B.beam('metal', V([-.22, .14, q]), V([.22, .14, q]), .007, .007, 0x8a8a84, 5); B.beam('rubber', V([-.2, 1.02, .62]), V([.2, 1.02, .62]), .014, .014, 0xffffff, 6); }); },
+  dreadPram(x, z, yaw, rx = 0, dy = 0) {
+    const B = this.B, c = 0x262f3b, lining = 0x6f695e, chrome = 0x939691, dark = 0x1b1e24, rust = 0x5d4536;
+    const V = (a) => new V3(...a);
+    this.dreadTilt(x, this.dreadY(x, z) + dy, z, rx, yaw, 0, () => {
+      // Sculpted vintage coach-built carrycot shell with rolled rim & cream quilted lining
+      const N = 12, M = 7, bw = .215;
+      const bodyPt = (i, j, inset = 0) => {
+        const t = i / N * 2 - 1, a = j / M * PI;
+        const k = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(t), 3.6)), .48);
+        const swell = 1 + .05 * Math.sin(j / M * PI);
+        const rx2 = (bw * (.56 + .44 * k) * swell) - inset;
+        const ry2 = Math.max(.02, (.275 * k) - inset * .8);
+        return [Math.cos(a) * rx2, .79 - Math.sin(a) * ry2, t * (.445 - inset * .6)];
+      };
+      for (const f of [false, true])
+        B.grid('cloth', N, M, (i, j) => bodyPt(i, j, f ? .012 : 0), { col: f ? lining : c, flip: f });
+      // Chrome waist-band moulding trim hugging both sides & end caps of carrycot rim
+      for (const s of [-1, 1]) {
+        const rail = [];
+        for (let i = 0; i <= 8; i++) {
+          const t = i / 8 * 2 - 1, k = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(t), 3.6)), .48);
+          rail.push(V([s * (bw * (.56 + .44 * k) + .006), .79, t * .445]));
+        }
+        B.tube('metal', rail, rail.map(() => .011), 5);
+      }
+      for (const sz of [-1, 1]) B.beam('metal', V([-.125, .79, sz * .445]), V([.125, .79, sz * .445]), .011, .011, chrome, 5);
+      // Folded snap-on storm apron draped neatly across foot end (z > .12) with curved hem & brass snap studs
+      B.grid('cloth', 6, 4, (i, j) => {
+        const a = i / 6 * PI, u = j / 4;
+        const zz = .12 + u * .33, k = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(zz / .445), 3.6)), .48);
+        const lip = Math.sin(u * PI) * .018;
+        return [Math.cos(a) * (bw * (.58 + .44 * k) + .008), .795 + Math.sin(a) * (.042 * (1 - u * .45) + lip) - Math.pow(u, 2.8) * .025, zz];
+      }, { col: 0x202732, flip: true });
+      for (const s of [-1, 1]) B.cyl('metal', s * .14, .815, .15, .009, .009, .008, 0xb89d58, 6);
+      // Rumpled abandoned baby blanket & small flattened pillow inside the carrycot
+      B.grid('cloth', 6, 5, (i, j) => {
+        const u = i / 6 - .5, v = j / 5 - .5;
+        const r = Math.hypot(u * 2, v * 2);
+        const fold = Math.sin(u * 14 + v * 6) * .018 + Math.cos(v * 11 - u * 4) * .014;
+        return [u * .28, .665 + Math.max(0, 1 - r * r * .7) * .048 + fold, .08 + v * .44];
+      }, { col: 0xa5a092 });
+      B.box('cloth', -.01, .645, -.20, .20, .065, .14, { col: 0xbcb6a6, bevel: .028, tilt: [.18, .08, -.06] });
+      // Ribbed retractable pleated canopy hood with arched hoops & chrome folding stay bars
+      for (const f of [false, true])
+        B.grid('cloth', 10, 8, (i, j) => {
+          const a = i / 10 * PI, t = j / 8, b = t * 1.72;
+          const rib = Math.abs(Math.sin(t * PI * 3.5)) * .016;
+          const w = .224 + .012 * Math.sin(t * PI) + rib * .55;
+          const sag = Math.sin(a) * .014 * (t * .8);
+          return [Math.cos(a) * w, .79 + Math.sin(a) * (.345 + rib) * Math.cos(b * .70) - sag, -.06 - Math.sin(b * .88) * (.38 + rib) * (.35 + .65 * Math.sin(a)) - t * .025];
+        }, { col: f ? 0x1a1e25 : c, flip: !f });
+      // External chrome canopy ribs & folding side scissor hinges
+      for (const s of [-1, 1]) {
+        B.beam('metal', V([s * .228, .79, -.06]), V([s * .232, 1.02, -.22]), .007, .007, chrome, 5);
+        B.beam('metal', V([s * .232, 1.02, -.22]), V([s * .226, .84, -.41]), .007, .007, chrome, 5);
+        B.cyl('metal', s * .228, .79, -.06, .018, .018, .014, chrome, 8, 0, PI / 2);
+      }
+      // Vintage spoked wheels: thicker rubber tires, steel rims, machined hubs & 8 wire spokes
+      const tireG = new THREE.TorusGeometry(.138, .017, 7, 22);
+      const rimG = new THREE.TorusGeometry(.121, .006, 5, 20);
+      for (const s of [-1, 1]) {
+        for (const q of [-.31, .31]) {
+          const wx = s * .235, wy = .152;
+          B.geo('rubber', tireG, wx, wy, q, 0, PI / 2, 0, 1, 1, 1, 0x202224);
+          B.geo('metal', rimG, wx, wy, q, 0, PI / 2, 0, 1, 1, 1, chrome);
+          B.cyl('metal', wx, wy, q, .024, .024, .034, chrome, 8, 0, PI / 2);
+          B.cyl('metal', wx + s * .018, wy, q, .014, .014, .012, rust, 6, 0, PI / 2);
+          for (let k = 0; k < 8; k++) {
+            const a = k * PI / 4, u = .12;
+            B.beam('metal', V([wx, wy, q]), V([wx, wy + Math.sin(a) * u, q + Math.cos(a) * u]), .0024, .0024, 0xa8a8a2, 3);
+          }
+        }
+        // C-spring curved suspension straps from axles up to frame
+        for (const q of [-.31, .31]) {
+          const zDir = q > 0 ? 1 : -1;
+          B.tube('metal', [V([s * .195, .155, q]), V([s * .195, .28, q + zDir * .055]), V([s * .195, .42, q - zDir * .045]), V([s * .195, .54, q - zDir * .02])], [.009, .008, .008, .009], 5);
+        }
+        // Reinforced tubular X-chassis with central pivot disc & subtle rust patina
+        B.beam('metal', V([s * .205, .155, -.31]), V([s * .195, .62, .31]), .010, .010, chrome, 6);
+        B.beam('metal', V([s * .205, .155, .31]), V([s * .195, .62, -.29]), .010, .010, chrome, 6);
+        B.cyl('metal', s * .202, .39, .01, .022, .022, .016, rust, 8, 0, PI / 2);
+        // Side chassis rails supporting carrycot
+        B.beam('metal', V([s * .195, .58, -.32]), V([s * .195, .58, .32]), .009, .009, chrome, 5);
+        // Swept upright push-handle tubes with locking hinge discs
+        B.tube('metal', [V([s * .195, .58, .28]), V([s * .195, .82, .48]), V([s * .195, 1.02, .62])], [.010, .010, .010], 6);
+        B.cyl('metal', s * .198, .62, .31, .018, .018, .015, dark, 7, 0, PI / 2);
+      }
+      // Axles, rear foot-brake bar & lower wire luggage tray
+      for (const q of [-.31, .31]) B.beam('metal', V([-.235, .152, q]), V([.235, .152, q]), .009, .009, chrome, 6);
+      B.beam('metal', V([-.17, .22, .34]), V([.17, .22, .34]), .007, .007, rust, 5);
+      for (const s of [-1, 1]) B.beam('metal', V([s * .17, .152, .31]), V([s * .17, .22, .34]), .006, .006, chrome, 4);
+      // Wire shopping/parcel tray between lower axles
+      for (let k = -2; k <= 2; k++) B.beam('metal', V([k * .065, .24, -.24]), V([k * .065, .24, .22]), .0035, .0035, 0x7e807b, 4);
+      for (const zt of [-.24, -.09, .06, .22]) B.beam('metal', V([-.17, .24, zt]), V([.17, .24, zt]), .004, .004, 0x7e807b, 4);
+      for (const s of [-1, 1]) for (const zt of [-.22, .20]) B.beam('metal', V([s * .17, .24, zt]), V([s * .19, .30, zt]), .0035, .0035, 0x7e807b, 4);
+      // Thick stitched leather/rubber push-handle grip with chrome end collars
+      B.beam('metal', V([-.20, 1.02, .62]), V([.20, 1.02, .62]), .010, .010, chrome, 6);
+      B.beam('rubber', V([-.165, 1.02, .62]), V([.165, 1.02, .62]), .017, .017, 0x24211f, 8);
+      for (const s of [-.168, .168]) B.cyl('metal', s, 1.02, .62, .018, .018, .012, chrome, 8, 0, PI / 2);
+    });
+  },
   /** Washing line across an alley. */
   dreadLine(a, b, sheets) { const B = this.B, sag = .25; this.cable(new V3(...a), new V3(...b), sag); const D = new V3(b[0] - a[0], 0, b[2] - a[2]), L = D.length(), yaw = Math.atan2(-D.z, D.x); for (const [t, w, h, col] of sheets) { const sd = t * 60; B.at(a[0] + D.x * t, 0, a[2] + D.z * t, yaw, () => { const nu = 16, nv = 12; B.grid('cloth', nu, nv, (i, j) => { const u = i / nu - .5, v = 1 - j / nv, k = 1 - v, tt = t + u * w / L, y = lerp(a[1], b[1], tt) - Math.sin(tt * PI) * sag; return [u * w * (1 - .1 * k), y - k * h * (1 + .05 * Math.cos(u * 9 + sd)) - (Math.abs(u) > .44 ? .0 : .03 * Math.sin((u + .5) * PI)), Math.sin(u * 17 + sd) * .035 * (.3 + k) + (lump(u * 4 + sd, k * 2, 3) - .5) * .16 * k + k * k * .10]; }, { col, flip: true, cell: (i, j) => j < 2 && lump(i * .7 + sd, j * .6, 2) > .62 ? null : {} }); }); } },
 });
@@ -186,6 +287,7 @@ Object.assign(World.prototype, {
   },
   /** Bodies: the starved figures the horde uses, posed once, baked to plain geometry and left where they fell. */
   dreadCorpses(geo) {
+    const real = zombieGeo('shambler'); if (real) { geo = { shambler: real }; for (const d of this.dreadDead) d.v = d.join ? 1 : (d.v || 0) + (d.seed % 4 > 1 ? 2 : 0); } const EXTRA = real ? [['uv', 2], ['aEye', 4], ['aB', 3]] : [['aR', 4], ['aB', 3], ['aBN', 3]];   // the realistic bodies when they are loaded
     const m = new THREE.Mesh(this.dreadG, dreadMat(this.dreadA)); m.renderOrder = 1; m.receiveShadow = true; m.matrixAutoUpdate = false; this.root.add(m); this.dreadM = m; const L = new Rig('shambler'); L.setType('shambler'); const inv = (L.skeleton(), Rig.inv.shambler), joined = new Map();
     for (const d of this.dreadDead) {
       const q = mulberry(d.seed), R = (a, b) => a + q() * (b - a), g = geo.shambler[(d.v || 0) % geo.shambler.length][1], S = (b, x, y, z) => L[b].rotation.set(x, y, z); L.rest(); L.root.rotation.set(0, 0, 0); L.root.position.set(0, 0, 0); L.hips.position.set(0, L.D.hip, 0);
@@ -193,14 +295,14 @@ Object.assign(World.prototype, {
       else { L.root.rotation.set(-PI / 2, 0, 0); S('hips', 0, 0, 0); S('torso', .02, .06, .08); S('chest', .04, .10, .10); S('head', .12, .75, .12); S('thL', .06, 0, -.10); S('shL', -.10, 0, 0); S('ftL', -1.05, .5, 0); S('thR', .28, .5, .42); S('shR', -.62, 0, 0); S('ftR', -.95, 0, 0); S('uaR', 2.85, 0, .30); S('faR', .35, 0, 0); S('hdR', -.2, 0, 0); S('uaL', .06, .4, -.42); S('faL', .5, 0, 0); S('fgR', .5, 0, 0); if (d.pose === 'feet') { L.root.rotation.set(PI / 2, 0, 0); S('ftL', -.15, 0, -.45); S('ftR', -.1, 0, .5); S('thR', 0, 0, .1); S('shR', 0, 0, 0); } }
       L.root.updateMatrixWorld(true); const M4 = L.bones.map((b, i) => b.matrixWorld.clone().multiply(inv[i])), P = g.attributes.position, N = g.attributes.normal, A = g.attributes.aR, I = g.attributes.skinIndex, W = g.attributes.skinWeight, n = P.count, out = new Float32Array(n * 3), on = new Float32Array(n * 3), a = new V3(), s = new V3(), t = new V3(), keep = new Uint8Array(n);
       const lower = new Set(d.part === 'feet' ? ['ftL', 'ftR', 'shL', 'shR'] : ['ftL', 'ftR', 'shL', 'shR', 'thL', 'thR', 'hips'].slice(0, 7)); let y0 = 9, z1 = -9;
-      for (let i = 0; i < n; i++) { s.set(0, 0, 0); t.set(0, 0, 0); let bw = 0, bb = 0; for (let k = 0; k < 4; k++) { const w = W.getComponent(i, k); if (!w) continue; const b = I.getComponent(i, k), e = M4[b]; if (w > bw) { bw = w; bb = b; } s.addScaledVector(a.fromBufferAttribute(P, i).applyMatrix4(e), w); t.addScaledVector(a.fromBufferAttribute(N, i).transformDirection(e), w); } t.normalize(); out.set([s.x, s.y, s.z], i * 3); on.set([t.x, t.y, t.z], i * 3); keep[i] = (!d.part || lower.has(BONES[bb])) && Math.floor(A.getX(i) + .5) !== 6 ? 1 : 0; if (keep[i]) { if (BONES[bb] === 'hips' || d.pose !== 'sit') y0 = Math.min(y0, s.y); if (s.y < 1.2) z1 = Math.max(z1, s.z); } }
+      for (let i = 0; i < n; i++) { s.set(0, 0, 0); t.set(0, 0, 0); let bw = 0, bb = 0; for (let k = 0; k < 4; k++) { const w = W.getComponent(i, k); if (!w) continue; const b = I.getComponent(i, k), e = M4[b]; if (w > bw) { bw = w; bb = b; } s.addScaledVector(a.fromBufferAttribute(P, i).applyMatrix4(e), w); t.addScaledVector(a.fromBufferAttribute(N, i).transformDirection(e), w); } t.normalize(); out.set([s.x, s.y, s.z], i * 3); on.set([t.x, t.y, t.z], i * 3); keep[i] = (!d.part || lower.has(BONES[bb])) && (real || Math.floor(A.getX(i) + .5) !== 6) ? 1 : 0; if (keep[i]) { if (BONES[bb] === 'hips' || d.pose !== 'sit') y0 = Math.min(y0, s.y); if (s.y < 1.2) z1 = Math.max(z1, s.z); } }
       const c = Math.cos(d.yaw), k = Math.sin(d.yaw), sink = .025; for (let i = 0; i < n; i++) { let x = out[i * 3], y = out[i * 3 + 1] - y0 - sink, z = out[i * 3 + 2] - (d.back ? z1 - .015 : 0); if (y < .012) { y = .004 + (y + .3) * .02; } out[i * 3] = d.x + c * x + k * z; out[i * 3 + 1] = d.y + y; out[i * 3 + 2] = d.z - k * x + c * z; const nx = on[i * 3], nz = on[i * 3 + 2]; on[i * 3] = c * nx + k * nz; on[i * 3 + 2] = -k * nx + c * nz; }
       const map = new Int32Array(n).fill(-1), ix = [], id = []; for (let i = 0; i < g.index.count; i += 3) { const T = [g.index.getX(i), g.index.getX(i + 1), g.index.getX(i + 2)]; if (T.every(v => keep[v])) for (const v of T) { if (map[v] < 0) { map[v] = id.length; id.push(v); } ix.push(map[v]); } }
-      const h = new THREE.BufferGeometry(), F = (src, sz, get) => { const o = new Float32Array(id.length * sz); id.forEach((v, i) => { for (let e = 0; e < sz; e++) o[i * sz + e] = get(v, e); }); return new THREE.BufferAttribute(o, sz); }; h.setAttribute('position', F(0, 3, (v, e) => out[v * 3 + e])); h.setAttribute('normal', F(0, 3, (v, e) => on[v * 3 + e])); h.setAttribute('aR', F(0, 4, (v, e) => A.getComponent(v, e))); h.setAttribute('aB', F(0, 3, (v, e) => P.getComponent(v, e))); h.setAttribute('aBN', F(0, 3, (v, e) => N.getComponent(v, e))); h.setIndex(ix);
-      if (d.join) { const G = joined.get(d.join); if (!G) { joined.set(d.join, h); continue; } for (const k of ['position', 'normal', 'aR', 'aB', 'aBN']) { const a = G.attributes[k], e = h.attributes[k], o = new Float32Array(a.array.length + e.array.length); o.set(e.array); o.set(a.array, e.array.length); h.setAttribute(k, new THREE.BufferAttribute(o, a.itemSize)); } h.setIndex([...ix, ...Array.from(G.index.array, v => v + id.length)]); }   // two in one cell share a draw
+      const h = new THREE.BufferGeometry(), F = (src, sz, get) => { const o = new Float32Array(id.length * sz); id.forEach((v, i) => { for (let e = 0; e < sz; e++) o[i * sz + e] = get(v, e); }); return new THREE.BufferAttribute(o, sz); }; h.setAttribute('position', F(0, 3, (v, e) => out[v * 3 + e])); h.setAttribute('normal', F(0, 3, (v, e) => on[v * 3 + e])); for (const [k, sz] of EXTRA) { const src = k === 'aB' ? P : k === 'aBN' ? N : g.attributes[k]; h.setAttribute(k, F(0, sz, (v, e) => src.getComponent(v, e))); } h.setIndex(ix);
+      if (d.join) { const G = joined.get(d.join); if (!G) { joined.set(d.join, h); continue; } for (const k of ['position', 'normal', ...EXTRA.map(q => q[0])]) { const a = G.attributes[k], e = h.attributes[k], o = new Float32Array(a.array.length + e.array.length); o.set(e.array); o.set(a.array, e.array.length); h.setAttribute(k, new THREE.BufferAttribute(o, a.itemSize)); } h.setIndex([...ix, ...Array.from(G.index.array, v => v + id.length)]); }   // two in one cell share a draw
       h.computeBoundingSphere();
-      const mt = bodyMat(false), o = mt.onBeforeCompile, u = mt.userData.u; mt.onBeforeCompile = (sh) => { o(sh); sh.uniforms.uRimC = { value: new THREE.Color(0, 0, 0) }; sh.vertexShader = sh.vertexShader.replace('attribute vec4 aR;', 'attribute vec4 aR; attribute vec3 aB, aBN;').replace('vB = position; vBN = normal;', 'vB = aB; vBN = aBN;'); }; mt.customProgramCacheKey = () => 'corpse';
-      { const D = L.D, H = D.head; u.uHS.value = H; u.uEC.value.set(.0315 * H, D.hip + .08 + D.torso + D.neck + .119 * H, -.077 * H); } u.uSkin.value.set(0x8a8468).multiplyScalar(.6); u.uT1.value.set(d.t1 ?? 0x4a4a44).multiplyScalar(.6); u.uT2.value.set(d.t2 ?? 0x303238).multiplyScalar(.9); u.uHair.value.set(0x15100c); u.uSeed.value = d.seed; u.uBlood.value = (d.blood ?? .5) * .35; u.uTear.value = .08; u.uEye.value.set(0, 0, 0);
+      let mt; if (real) mt = corpseMaterial(d, L.D); else { mt = bodyMat(false); const o = mt.onBeforeCompile, u = mt.userData.u; mt.onBeforeCompile = (sh) => { o(sh); sh.uniforms.uRimC = { value: new THREE.Color(0, 0, 0) }; sh.vertexShader = sh.vertexShader.replace('attribute vec4 aR;', 'attribute vec4 aR; attribute vec3 aB, aBN;').replace('vB = position; vBN = normal;', 'vB = aB; vBN = aBN;'); }; mt.customProgramCacheKey = () => 'corpse';
+      { const D = L.D, H = D.head; u.uHS.value = H; u.uEC.value.set(.0315 * H, D.hip + .08 + D.torso + D.neck + .119 * H, -.077 * H); } u.uSkin.value.set(0x8a8468).multiplyScalar(.6); u.uT1.value.set(d.t1 ?? 0x4a4a44).multiplyScalar(.6); u.uT2.value.set(d.t2 ?? 0x303238).multiplyScalar(.9); u.uHair.value.set(0x15100c); u.uSeed.value = d.seed; u.uBlood.value = (d.blood ?? .5) * .35; u.uTear.value = .08; u.uEye.value.set(0, 0, 0); }
       const b = new THREE.Mesh(h, mt); b.receiveShadow = true; b.matrixAutoUpdate = false; this.root.add(b); this.B.tiers.push({ m: b, tg: 'd', c: h.boundingSphere.center, r: h.boundingSphere.radius + 12 });
     }
     this.dreadDead = null;

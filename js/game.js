@@ -4,7 +4,7 @@ import { AudioSys } from './audio.js';
 import { Dialogue } from './dialogue.js'; import { Voice } from './voice.js';
 import { $, PI, TAU, UP, V3, _v1, _v2, _v3, clamp, damp, fmt, lerp, mulberry, pick, rand, sstep } from './core.js';
 import { Fear } from './fear.js';
-import { Casings, Decals, Mist, Particles, Puffs, Weather } from './fx.js';
+import { Casings, Decals, Mist, Particles, Puffs, Weather, fxRand, fxRng, showMuzzleFlashFX, updateTracerFX } from './fx.js';
 import { BoxG, CylG } from './geometry.js';
 import { Director, Horde, MAXZ, ZT, Zombie } from './horde.js';
 import { Hud } from './hud.js';
@@ -45,7 +45,7 @@ class Game {
     this.scene.traverse(o => { if (!o.visible) { was.push(o); o.visible = true; } }); const fc = []; this.scene.traverse(o => { if (o.frustumCulled) { fc.push(o); o.frustumCulled = false; } });
     this.cam.position.set(0, 2, 8); this.cam.updateMatrixWorld(true); this.atmo.setTime(200); this.atmo.update(1 / 60, this.cam.position, this.world, 100, 1); this.atmo.flash.intensity = 1; this.post.render(this.scene, this.cam, this.fxScene, { time: 0, dof: 1, ads: true, focus: 5, blur: 1, swing: new THREE.Vector2(.5, 0) }); for (const o of was) o.visible = false; for (const o of fc) o.frustumCulled = true; this.atmo.sun.shadow.needsUpdate = true; this.atmo.flash.shadow.needsUpdate = true;
   }
-  flashTex() { const [c, g] = Tex.canvas(128); g.translate(64, 64); const fr = mulberry(12); g.globalCompositeOperation = 'lighter'; for (let i = 0; i < 90; i++) { g.save(); const a = fr() * TAU, lobe = Math.pow(Math.abs(Math.cos(a * 2.5)), 3), L = 14 + lobe * 34 + fr() * 14, w = 1.5 + fr() * 6; g.rotate(a); const q = g.createLinearGradient(0, 0, L, 0); q.addColorStop(0, '#ffd8a034'); q.addColorStop(.5, '#ffa04a1c'); q.addColorStop(1, '#ff600000'); g.fillStyle = q; g.beginPath(); g.ellipse(L * .5, 0, L * .5, w, 0, 0, TAU); g.fill(); g.restore(); } const q = g.createRadialGradient(0, 0, 0, 0, 0, 40); q.addColorStop(0, '#fff'); q.addColorStop(.22, '#ffe0a8c0'); q.addColorStop(.6, '#ff903030'); q.addColorStop(1, '#ff600000'); g.fillStyle = q; g.fillRect(-64, -64, 128, 128); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
+  flashTex() { return Tex.muzzleFlash(); }
   /** Canvas stays at display resolution; the 3D chain runs at `q` of it and is upscaled in the last pass. */
   resize() { const w = innerWidth, h = innerHeight; this.pr = Math.min(devicePixelRatio || 1, 1.5); this.renderer.setPixelRatio(this.pr); this.renderer.setSize(w, h, false); this.cam.aspect = w / Math.max(1, h); this.cam.updateProjectionMatrix(); this.scaleTo(this.q); }
   /** Change only the 3D chain's resolution; the canvas itself is left alone, so there is no flash. */
@@ -76,13 +76,118 @@ class Game {
     this.hud.say('Zombie down — grab its parts [E]', 'w');
   }
   bashDoor(d, dmg, from) { if (d.broken || d.open) return; d.hp -= dmg; d.shake = 1; const br = d.hp <= 0; this.audio.bash(d.p, br); this.noise(d.p, br ? 22 : 13, 'door'); if (br) { const n = _v1.set(Math.sin(d.Y), 0, Math.cos(d.Y)), s = (d.p.x - from.x) * n.x + (d.p.z - from.z) * n.z > 0 ? 1 : -1; this.world.breakDoor(d, s); for (let i = 0; i < 16; i++) this.smoke.emit(d.p.x + rand(-.6, .6), rand(.3, 2.2), d.p.z + rand(-.6, .6), n.x * s * rand(3), rand(-1, 2), n.z * s * rand(3), .2, .14, .09, 1, rand(.5, 1.1), .06, .03, 9, 1, .1); } }
-  bloodHit(p, d, n, k = 1) { for (let i = 0; i < n; i++) { const s = rand(1, 5.5) * k; this.smoke.emit(p.x, p.y, p.z, d.x * s + rand(-1.3, 1.3), rand(-.4, 2.4) + d.y * s, d.z * s + rand(-1.3, 1.3), rand(.085, .15), .005, .003, 1, rand(.35, .8), rand(.01, .03), .01, 11, .8, 0, 1); } for (let i = 0; i < 4; i++) this.smoke.emit(p.x, p.y, p.z, d.x * rand(2) + rand(-.4, .4), rand(-.2, .6), d.z * rand(2) + rand(-.4, .4), .12, .008, .005, .4, rand(.2, .4), .06, .28 * k, 0, 3); }
-  gore(p, d, n, k) { const q = d || UP; for (let i = 0; i < n; i++) this.smoke.emit(p.x, p.y, p.z, q.x * rand(4) + rand(-2.6, 2.6), rand(.5, 5), q.z * rand(4) + rand(-2.6, 2.6), i % 5 ? .12 : .4, i % 5 ? .006 : .33, i % 5 ? .004 : .24, 1, rand(.7, 1.6), rand(.012, .045), .02, 12, .4, 0, 1); this.bloodHit(p, q, 14, k); }
-  /** Paint blood on whatever is behind the victim, else on the ground. */
-  splatter(p, d) { const l = Math.hypot(d.x, d.z) || 1, w = Physics.ray(p.x, p.y, p.z, d.x / l, -.12, d.z / l, 2.8); if (w && w.c && Math.abs(w.ny) < .5 && !w.c.see) this.blood.add({ x: p.x + d.x / l * w.t, y: p.y - .12 * w.t, z: p.z + d.z / l * w.t }, w.nx, 0, w.nz, rand(.4, 1.1)); else { const x = p.x + d.x * rand(.3, 1.6), z = p.z + d.z * rand(.3, 1.6); this.blood.add({ x, y: Physics.support(x, z, .05, p.y, 0), z }, 0, 1, 0, rand(.3, .85)); } }
-  impact(p, nx, ny, nz, c, fx, big) { const m = c ? c.mat : 'concrete'; if (fx) { this.audio.impact(p, m); const mt = m === 'metal'; for (let i = 0; i < (mt || big ? 11 : 3); i++) this.sparks.emit(p.x, p.y, p.z, nx * rand(3) + rand(-2.4, 2.4), ny * 3 + rand(-.5, 3), nz * rand(3) + rand(-2.4, 2.4), 6, 3, 1, 1, rand(.12, .45), .03, .008, 9, .4, Math.max(0, p.y - 2)); for (let i = 0; i < 4; i++) this.smoke.emit(p.x, p.y, p.z, nx * rand(.8) + rand(-.3, .3), rand(.1, .7), nz * rand(.8) + rand(-.3, .3), .42, .39, .35, .35, rand(.4, .9), .06, .45, 0, 2); } if ((!c || m !== 'metal') && m !== 'cloth') this.holes.add(p, nx, ny, nz, big ? .16 : .07); }
-  tracer(a, b) { const t = this.tr[this.trI++ % 10], l = a.distanceTo(b); if (l < 1.5) return; const k = Math.min(l * .6, 7), s = rand(.1, .4) * (l - k); t.m.position.copy(a).lerp(b, (s + k / 2) / l); t.m.lookAt(b); t.m.scale.set(1, 1, k); t.m.visible = true; t.t = .045; }
-  flashMuzzle(p, d, big) { this.muzT = big ? .085 : .055; this.muzI = big ? 150 : 75; this.atmo.muzzle.position.copy(p).addScaledVector(d, .35); const q = this.flashQ; q.position.copy(p).addScaledVector(d, this.camT > .5 ? .12 : .05); q.quaternion.copy(this.cam.quaternion); q.rotateZ(rand(TAU)); q.scale.setScalar((big ? .6 : .38) * (this.camT > .5 ? 1 : .62) * rand(.8, 1.2)); q.material.color.setRGB(3.2, 2.2, 1.2); q.visible = true; for (let i = 0; i < (big ? 9 : 3); i++) { const s = rand(4, 11); this.sparks.emit(p.x, p.y, p.z, d.x * s + rand(-1, 1), d.y * s + rand(-1, 1), d.z * s + rand(-1, 1), 7, 3.4, 1, 1, rand(.06, .2), .022, .006, 4, 2); } for (let i = 0; i < (big ? 7 : 3); i++) this.smoke.emit(p.x + d.x * .2, p.y + d.y * .2, p.z + d.z * .2, d.x * rand(1.6) + rand(-.3, .3), rand(.1, .6), d.z * rand(1.6) + rand(-.3, .3), .5, .48, .45, .07, rand(.6, 1.4), .08, .7, -.1, 2); }
+  bloodHit(p, d, n, k = 1) {
+    const BS = this.smoke.hard.bloodStreaks, DB = this.smoke.hard.debris, fy = Physics.support(p.x, p.z, .05, p.y, 0);
+    for (let i = 0; i < n; i++) {
+      const s = rand(1, 5.5) * k, vx = d.x * s + rand(-1.3, 1.3), vy = rand(-.4, 2.4) + d.y * s, vz = d.z * s + rand(-1.3, 1.3), r = rand(.085, .15), lf = rand(.35, .8), sz = rand(.01, .03);
+      this.smoke.emit(p.x, p.y, p.z, vx, vy, vz, r * .95, .005, .004, 1, lf, sz * .48, .004, 11, .8, fy, 1);
+      // Tapered deep-crimson arterial droplet streak (never pink/coral under ACES Filmic)
+      BS.emit(p.x, p.y, p.z, vx * 1.1, vy * .98 + .15, vz * 1.1, fxRand(.085, .155), .004, .003, fxRand(.88, .98), lf * fxRand(.75, 1.05), fxRand(.006, .013) * k, fxRand(.075, .165) * k, 12.5, .6, fy, 0);
+    }
+    // Rich dark arterial aerosol mist hanging behind the wound
+    for (let i = 0; i < 4; i++) {
+      const mvx = d.x * rand(2) + rand(-.4, .4), mvy = rand(-.2, .6), mvz = d.z * rand(2) + rand(-.4, .4), lf = rand(.2, .4);
+      this.smoke.emit(p.x, p.y, p.z, mvx, mvy, mvz, fxRand(.105, .165), .006, .004, .48, lf + .28, .08, .38 * k, 0, 2.6);
+    }
+    const mistN = k > 1.1 ? 4 : 3;
+    for (let i = 0; i < mistN; i++) this.smoke.emit(p.x + d.x * fxRand(.05, .28), p.y + fxRand(-.08, .08), p.z + d.z * fxRand(.05, .28), d.x * fxRand(.4, 1.8) + fxRand(-.5, .5), fxRand(-.1, .55), d.z * fxRand(.4, 1.8) + fxRand(-.5, .5), fxRand(.085, .145), .005, .004, fxRand(.36, .52), fxRand(.42, .85), .06, .44 * k, .15, 2.8);
+    if (DB) for (let i = 0; i < Math.min(6, Math.max(2, Math.round(n * .35))); i++) {
+      const sp = fxRand(1.6, 4.6) * k;
+      DB.emit(p.x, p.y, p.z, d.x * sp + fxRand(-1.6, 1.6), fxRand(.2, 2.5) + d.y * sp * .4, d.z * sp + fxRand(-1.6, 1.6), fxRand(.007, .016), fxRand(.005, .012), fxRand(.008, .019), fxRng() < .25 ? 0x4d0706 : 0x2c0403, fxRand(.9, 1.8), 13.5, fy, .18);
+    }
+  }
+  gore(p, d, n, k) {
+    const q = d || UP, BS = this.smoke.hard.bloodStreaks, DB = this.smoke.hard.debris, fy = Physics.support(p.x, p.z, .08, p.y, 0);
+    for (let i = 0; i < n; i++) {
+      const vx = q.x * rand(4) + rand(-2.6, 2.6), vy = rand(.5, 5), vz = q.z * rand(4) + rand(-2.6, 2.6), lf = rand(.7, 1.6), sz = rand(.012, .045);
+      const bone = !(i % 5);
+      this.smoke.emit(p.x, p.y, p.z, vx, vy, vz, bone ? .38 : .13, bone ? .31 : .006, bone ? .23 : .004, 1, lf, sz * .50, .009, 12, .4, fy, 1);
+      if (i % 2 === 0) BS.emit(p.x, p.y, p.z, vx * 1.05, vy, vz * 1.05, bone ? .34 : fxRand(.09, .17), bone ? .27 : .005, bone ? .20 : .004, .95, lf * .55, fxRand(.007, .016), fxRand(.08, .19), 13, .5, fy, 0);
+      if (DB && i < 14) DB.emit(p.x, p.y, p.z, vx * .85, vy * .75, vz * .85, fxRand(.008, .022), fxRand(.006, .016), fxRand(.010, .026), bone ? 0x8f816c : (i % 3 ? 0x3b0605 : 0x220302), fxRand(1.4, 2.6), 14, fy, .22);
+    }
+    this.bloodHit(p, q, 14, k);
+    for (let i = 0; i < 6; i++) this.smoke.emit(p.x + fxRand(-.15, .15), p.y + fxRand(-.1, .15), p.z + fxRand(-.15, .15), q.x * fxRand(.5, 2.2) + fxRand(-1, 1), fxRand(.05, .9), q.z * fxRand(.5, 2.2) + fxRand(-1, 1), fxRand(.095, .155), .006, .004, fxRand(.42, .62), fxRand(.55, 1.15), .12, .68, .1, 2.2);
+    this.blood.add({ x: p.x + q.x * fxRand(.05, .35), y: fy, z: p.z + q.z * fxRand(.05, .35) }, 0, 1, 0, fxRand(1.15, 1.75), fxRand(TAU), .28, { variant: 2 });
+  }
+  /** Paint blood on whatever is behind the victim, else on the ground, plus a pooling puddle under heavy hits. */
+  splatter(p, d) {
+    const l = Math.hypot(d.x, d.z) || 1, w = Physics.ray(p.x, p.y, p.z, d.x / l, -.12, d.z / l, 2.8);
+    if (w && w.c && Math.abs(w.ny) < .5 && !w.c.see) {
+      this.blood.add({ x: p.x + d.x / l * w.t, y: p.y - .12 * w.t, z: p.z + d.z / l * w.t }, w.nx, 0, w.nz, rand(.4, 1.1), undefined, 0, { variant: fxRng() < .62 ? 1 : 0 });
+      if (fxRng() < .65) { const px = p.x + d.x / l * fxRand(.1, .55), pz = p.z + d.z / l * fxRand(.1, .55); this.blood.add({ x: px, y: Physics.support(px, pz, .05, p.y, 0), z: pz }, 0, 1, 0, fxRand(.55, 1.05), fxRand(TAU), .30, { variant: 2 }); }
+    } else {
+      const x = p.x + d.x * rand(.3, 1.6), z = p.z + d.z * rand(.3, 1.6);
+      this.blood.add({ x, y: Physics.support(x, z, .05, p.y, 0), z }, 0, 1, 0, rand(.3, .85), undefined, fxRng() < .4 ? .32 : 0, { variant: fxRng() < .42 ? 2 : 3 });
+    }
+  }
+  impact(p, nx, ny, nz, c, fx, big) {
+    const m = c ? c.mat : 'concrete';
+    const isMetal = m === 'metal', isWood = m === 'wood', isDirt = m === 'dirt' || m === 'asphalt';
+    if (fx) {
+      this.audio.impact(p, m);
+      const ST = this.sparks.streaks, DB = this.smoke.hard.debris, fy = Physics.support(p.x, p.z, .05, p.y, 0);
+      for (let i = 0; i < (isMetal || big ? 11 : 3); i++) {
+        const vx = nx * rand(3) + rand(-2.4, 2.4), vy = ny * 3 + rand(-.5, 3), vz = nz * rand(3) + rand(-2.4, 2.4), lf = rand(.12, .45);
+        if (isMetal) {
+          this.sparks.emit(p.x, p.y, p.z, vx, vy, vz, 6.0, 2.8, .9, .95, lf * .85, .011, .003, 10, .35, fy);
+          ST.emit(p.x, p.y, p.z, vx * 1.25, vy * 1.05, vz * 1.25, 6.5, 3.0, .95, .95, lf * .9, .005, .10, 12, .45, fy, .42);
+        } else if (big) {
+          this.sparks.emit(p.x, p.y, p.z, vx * .7, vy * .7, vz * .7, 4.5, 2.2, .7, .7, lf * .7, .010, .003, 10, .5, fy);
+          if (i < 4) ST.emit(p.x, p.y, p.z, vx * .9, vy * .9, vz * .9, 5.0, 2.3, .7, .75, lf * .65, .004, .07, 12, .6, fy, .3);
+        } else if (!isWood) {
+          this.sparks.emit(p.x, p.y, p.z, vx * .6, vy * .6, vz * .6, 4.0, 1.9, .6, .6, lf * .55, .008, .003, 11, .6, fy);
+        }
+      }
+      const dustR = isMetal ? .38 : isWood ? .52 : isDirt ? .34 : .60;
+      const dustG = isMetal ? .38 : isWood ? .39 : isDirt ? .30 : .57;
+      const dustB = isMetal ? .40 : isWood ? .25 : isDirt ? .24 : .52;
+      const dustA = isMetal ? .20 : isWood ? .44 : isDirt ? .48 : .56;
+      for (let i = 0; i < 4; i++) {
+        this.smoke.emit(p.x, p.y, p.z, nx * rand(.8) + rand(-.3, .3), rand(.1, .7), nz * rand(.8) + rand(-.3, .3), dustR, dustG, dustB, dustA, rand(.4, .9) * (isMetal ? .75 : 1.3), isMetal ? .04 : .07, isMetal ? .26 : (big ? .72 : .50), isMetal ? -.04 : .08, 2.1);
+      }
+      // Fine realistic material chips & splinters (flat flakes, not chunky cubes)
+      if (DB) {
+        const cn = isMetal ? 4 : big ? 12 : 8;
+        for (let i = 0; i < cn; i++) {
+          const sp = fxRand(1.2, big ? 4.8 : 3.4);
+          const vx = nx * sp + fxRand(-1.6, 1.6), vy = ny * sp * .55 + fxRand(.5, 2.5), vz = nz * sp + fxRand(-1.6, 1.6);
+          if (isWood) DB.emit(p.x, p.y, p.z, vx, vy, vz, fxRand(.003, .007), fxRand(.005, .011), fxRand(.028, .068), fxRng() < .5 ? 0x9c7246 : 0x6e4b2b, fxRand(1.2, 2.4), 13, fy, .28);
+          else if (isMetal) DB.emit(p.x, p.y, p.z, vx * 1.15, vy, vz * 1.15, fxRand(.004, .009), fxRand(.002, .004), fxRand(.006, .012), fxRng() < .5 ? 0xbec6ce : 0x5c6066, fxRand(.7, 1.4), 15, fy, .42);
+          else if (isDirt) DB.emit(p.x, p.y, p.z, vx, vy, vz, fxRand(.008, .018), fxRand(.004, .010), fxRand(.008, .018), fxRng() < .5 ? 0x453b31 : 0x2d2823, fxRand(1.2, 2.2), 14, fy, .24);
+          else DB.emit(p.x, p.y, p.z, vx, vy, vz, fxRand(.007, .017), fxRand(.004, .009), fxRand(.008, .019), fxRng() < .55 ? 0xa39c92 : fxRng() < .6 ? 0x736e66 : 0x7c5548, fxRand(1.2, 2.5), 14, fy, .30);
+        }
+      }
+      if (!isMetal && !isWood) {
+        for (let i = 0; i < (big ? 4 : 2); i++) this.smoke.emit(p.x + nx * .06, p.y + fxRand(-.05, .05), p.z + nz * .06, nx * fxRand(.2, .9) + fxRand(-.35, .35), fxRand(.05, .45), nz * fxRand(.2, .9) + fxRand(-.35, .35), dustR * 1.05, dustG * 1.05, dustB * 1.05, .40, fxRand(.9, 1.6), .08, big ? .78 : .56, .04, 1.8);
+      }
+    }
+    if (m !== 'cloth') {
+      const hv = isMetal ? 1 : isWood ? 2 : big ? 3 : 0;
+      const hs = isMetal ? (big ? .11 : .068) : isWood ? (big ? .15 : .088) : (big ? .19 : .098);
+      this.holes.add(p, nx, ny, nz, hs, isMetal ? fxRand(TAU) : undefined, 0, { variant: hv });
+    }
+  }
+  tracer(a, b) { updateTracerFX(this, this.tr[this.trI++ % 10], a, b); }
+  flashMuzzle(p, d, big) {
+    this.muzT = big ? .085 : .055; this.muzI = big ? 150 : 75; this.atmo.muzzle.position.copy(p).addScaledVector(d, .35);
+    showMuzzleFlashFX(this, p, d, big);
+    const ST = this.sparks.streaks;
+    for (let i = 0; i < (big ? 9 : 3); i++) {
+      const s = rand(4, 11), vx = d.x * s + rand(-1, 1), vy = d.y * s + rand(-1, 1), vz = d.z * s + rand(-1, 1), lf = rand(.06, .2);
+      this.sparks.emit(p.x, p.y, p.z, vx, vy, vz, 7, 3.4, 1, 1, lf, .018, .005, 4, 2);
+      if (ST) ST.emit(p.x, p.y, p.z, vx * 1.25, vy * 1.25, vz * 1.25, 8, 3.8, 1.2, 1, lf * .95, .009, .18, 4.5, 2.2, 0, .2);
+    }
+    // Original smoke calls preserved verbatim in rand() count, enriched with visible propellant puff
+    for (let i = 0; i < (big ? 7 : 3); i++) {
+      this.smoke.emit(p.x + d.x * .2, p.y + d.y * .2, p.z + d.z * .2, d.x * rand(1.6) + rand(-.3, .3), rand(.1, .6), d.z * rand(1.6) + rand(-.3, .3), .54, .52, .50, big ? .24 : .18, rand(.6, 1.4) + .9, .07, big ? .82 : .55, -.1, 1.8);
+    }
+    // Lingering curling cordite smoke plume rising softly from the muzzle after the shot
+    const wn = big ? 7 : 4;
+    for (let i = 0; i < wn; i++) {
+      const sp = fxRand(.15, big ? 1.3 : .75);
+      this.smoke.emit(p.x + d.x * fxRand(.08, .32), p.y + d.y * fxRand(.05, .2) + fxRand(-.02, .02), p.z + d.z * fxRand(.08, .32), d.x * sp + fxRand(-.22, .22), fxRand(.14, .48), d.z * sp + fxRand(-.22, .22), fxRand(.46, .58), fxRand(.46, .57), fxRand(.48, .60), fxRand(.16, big ? .28 : .21), fxRand(1.8, big ? 3.2 : 2.5), fxRand(.05, .10), fxRand(.48, big ? .95 : .62), -.08, 1.35);
+    }
+  }
   throwFlare() { const f = this.flareObjs.reduce((a, b) => b.life < a.life ? b : a), P = this.player, d = this.cam.getWorldDirection(_v2); f.p.copy(P.eye).addScaledVector(d, .45); f.p.y -= .1; if (!Physics.free(f.p.x, f.p.z, .05, f.p.y, f.p.y + .1)) f.p.copy(P.eye); f.v.copy(d).multiplyScalar(11).add(_v1.set(P.vel.x * .5, 2.6, P.vel.z * .5)); f.life = 13; f.lit = 0; f.pulsed = false; f.m.visible = true; this.audio.flare(f.p); this.audio.whoosh(0); return true; }
   updateFlares(dt) {
     for (const f of this.flareObjs) { if (f.life <= 0) { f.li.intensity = 0; continue; } f.life -= dt; if (f.life <= 0) { f.m.visible = false; f.li.intensity = 0; continue; } f.v.y -= 13 * dt; const l = f.v.length() * dt; if (l > 1e-4) { const u = _v1.copy(f.v).normalize(), h = Physics.ray(f.p.x, f.p.y, f.p.z, u.x, u.y, u.z, l + .04); if (h) { const n = _v2.set(h.nx, h.ny, h.nz), k = f.v.dot(n); f.v.addScaledVector(n, -1.38 * k).multiplyScalar(.6); f.p.addScaledVector(n, .015); if (f.v.length() < .7) f.v.set(0, 0, 0); if (!f.pulsed) { f.pulsed = true; this.noise(f.p, 12, 'flare'); for (const z of this.horde.pool) if (z.alive && z.pos.distanceTo(f.p) < 5.5) z.stun = z.type === 'stalker' ? 2.2 : 1.1; } } else f.p.addScaledVector(f.v, dt); }
@@ -220,7 +325,7 @@ class Game {
   simFx(dt) { this.ambient(dt); this.world.update(dt); this.survivors.update(dt); this.updateFlares(dt); this.smoke.update(dt); this.sparks.update(dt); this.blood.update(dt); this.casings.update(dt); for (const t of this.tr) if (t.t > 0 && (t.t -= dt) <= 0) t.m.visible = false; if (this.muzT > 0) { this.muzT -= dt; this.atmo.muzzle.intensity = this.muzT > 0 ? this.muzI : 0; if (this.muzT <= .02) this.flashQ.visible = false; } else { this.atmo.muzzle.intensity = 0; this.flashQ.visible = false; } }
   present(dt, raw) {
     const A = this.atmo, P = this.player, c = this.cam.position, play = this.state !== 'TITLE' || !!this.dbg; this.world.cull(c); this.scatter.update(c, this.cam.getWorldDirection(_v1)); if (dt) { A.setTime(this.time); if (this.state === 'TITLE' && !this.dbg) { this.scene.fog.color.setRGB(.011, .0145, .0165); this.scene.fog.density = .034; A.k.fog.copy(this.scene.fog.color); } A.lampI = this.fear.lampI; A.lampDip = this.fear.lampDip; A.update(dt, c, this.world, this.state === 'TITLE' ? 100 : this.power, this.simTime); } const lv = play ? P.lightV : 0; this.weather.update(dt, c, A, A.flash, lv, this.state === 'TITLE' ? .5 : this.rainWant, sstep(0, 1, this.camT), this.canvas.height * .9);
-    U.uWet.value = damp(U.uWet.value, clamp(this.weather.level * 1.25), dt ? .25 : 1e4, dt || 1); const mf = this.muzT > 0 ? .8 : 0, ind = this.world.indoors(c); U.uVM.value.setRGB(.045 + lv * .10 + mf, .046 + lv * .096 + mf * .75, .046 + lv * .088 + mf * .5).multiplyScalar(lerp(1, .62, this.camT) * lerp(1, mf ? 1 : .34, A.dark)); let anyFlare = false; for (let i = 0; i < this.flareObjs.length; i++) if (this.flareObjs[i].life > 0) { anyFlare = true; break; } const lit = clamp(this.hemi() * (ind ? .25 : 1) + lv * .4 + mf + (anyFlare ? .25 : 0), .025, 1.1); this.smoke.u.lit.value = lit; for (const p of [this.smoke, this.sparks]) { p.u.h.value = this.canvas.height * .9; p.u.fogC.value.copy(A.k.fog); p.u.den.value = this.scene.fog.density; }
+    U.uWet.value = damp(U.uWet.value, clamp(Math.max(this.weather.level * 1.25, 1.1 * A.dark)), dt ? .25 : 1e4, dt || 1); const mf = this.muzT > 0 ? .8 : 0, ind = this.world.indoors(c); U.uVM.value.setRGB(.045 + lv * .10 + mf, .046 + lv * .096 + mf * .75, .046 + lv * .088 + mf * .5).multiplyScalar(lerp(1, .62, this.camT) * lerp(1, mf ? 1 : .34, A.dark)); let anyFlare = false; for (let i = 0; i < this.flareObjs.length; i++) if (this.flareObjs[i].life > 0) { anyFlare = true; break; } const lit = clamp(this.hemi() * (ind ? .25 : 1) + lv * .4 + mf + (anyFlare ? .25 : 0), .025, 1.1); this.smoke.u.lit.value = lit; for (const p of [this.smoke, this.sparks]) { p.u.h.value = this.canvas.height * .9; p.u.fogC.value.copy(A.k.fog); p.u.den.value = this.scene.fog.density; }
     // four nearest real lights tint smoke and mist (allocation-free)
     { const S = this.smoke.u, hu = this.smoke.hard.u; hu.lit.value = lit; hu.h.value = this.canvas.height * .9; hu.fogC.value.copy(A.k.fog); hu.den.value = this.scene.fog.density; const L = this._nearL; L.length = 0; for (let i = 0; i < A.points.length; i++) { const q = A.points[i]; if (q.intensity > .5 && q !== A.bounce) L.push(q); } L.sort((a, b) => a.position.distanceToSquared(c) - b.position.distanceToSquared(c)); for (let i = 0; i < 4; i++) { const q = L[i]; if (q) { S.lp.value[i].copy(q.position); S.lc.value[i].copy(q.color).multiplyScalar(q.intensity * .1); } else S.lc.value[i].setRGB(0, 0, 0); } S.fp.value.copy(A.flash.position); S.fd.value.subVectors(A.flash.target.position, A.flash.position).normalize(); S.fi.value = lv; S.lit.value = this.hemi() * (ind ? .2 : 1) * .55 + (this.muzT > 0 ? .5 : 0) + .02; const mu = this.mist.u; mu.cam.value.copy(c); mu.amt.value = ind && play ? .12 : lerp(.55, .6, A.dark) * (1 + this.weather.level * .25); mu.col.value.copy(A.k.fog).multiplyScalar(1.25).addScalar(.004); this.weather.dust.material.uniforms.ind.value = ind && play ? .4 + A.dark * .2 : 0; }
     { const far = clamp(Math.ceil(2.8 / this.scene.fog.density / 5) * 5, 80, 420); if (far !== this.cam.far) { this.cam.far = far; this.cam.updateProjectionMatrix(); } }

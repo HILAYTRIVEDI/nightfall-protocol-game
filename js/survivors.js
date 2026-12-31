@@ -1,3 +1,4 @@
+import { makePerson } from './camp/people.js';
 import * as THREE from 'three';
 import { POSTS } from './posts.js';
 import { buildSurvivor } from './bodies.js';
@@ -232,6 +233,8 @@ class Survivors {
       const groundY = Physics.support(post.x, post.z, 0.25, 1.0, 0.5);
       const s = buildOneSurvivor({ ...base, x: post.x, z: post.z, yaw: post.yaw }, groundY, sharedParts);
       this.group.add(s.sm); this.group.add(s.rig.root);
+      s.person = makePerson(base.id);                       // the camp kit's realistic person, if there is one
+      if (s.person) { s.person.group.position.set(post.x, groundY, post.z); this.group.add(s.person.group); s.sm.visible = s.rig.root.visible = false; }
       this.list.push(s);
     }
   }
@@ -250,7 +253,7 @@ class Survivors {
     for (const s of this.list) {
       // Not drawn or animated when far away, or well behind the camera and too far to throw a visible shadow.
       const cx = s.p.x - cam.position.x, cz = s.p.z - cam.position.z, cd = Math.hypot(cx, cz), seen = cd < 60 && (cd < 9 || (cx * fw.x + cz * fw.z) / cd > -.1);
-      s.sm.visible = s.rig.root.visible = seen; if (!seen) continue;
+      s.sm.visible = s.rig.root.visible = seen && !s.person; if (s.person) s.person.group.visible = seen; if (!seen) continue;
       const R = s.rig, D = R.D, ph = s.phase;
       const bRate = lerp(1.45, 2.30, alert);
       const breath = Math.sin(t * bRate + ph);
@@ -279,6 +282,7 @@ class Survivors {
 
       s.headYaw = damp(s.headYaw, wantHY, 5.5, dt);
       s.headPitch = damp(s.headPitch, wantHP + talkNod, 6.0, dt);
+      if (s.person) { s.person.update(dt, s.curYaw, s.headYaw, s.headPitch, talking); continue; }
 
       // Natural contrapposto standing pose: weight shifted onto one leg, relaxed opposite knee, slight counter-tilt!
       const wt = s.hipShift + shift * 0.009;

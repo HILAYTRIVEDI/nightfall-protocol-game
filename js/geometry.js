@@ -117,6 +117,104 @@ Object.assign(Builder.prototype, {
   lathe(mt, x, y, z, prof, seg, col, dent) { const g = new THREE.LatheGeometry(prof.map(([r, h]) => new THREE.Vector2(r, h)), seg); if (dent) { const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const n = lump(p.getX(i) * 4 + dent, p.getY(i) * 4, p.getZ(i) * 4) - .5, k = 1 + n * .13; p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } g.computeVertexNormals(); } this.geo(mt, g, x, y, z, 0, 0, 0, 1, 1, 1, col); },
   /** Pipe run through local points with elbows, plus wall brackets. */
   pipe(mt, pts, r, col, seg = 7) { for (let i = 0; i < pts.length - 1; i++) { this.beam(mt, new V3(...pts[i]), new V3(...pts[i + 1]), r, r, col, seg); if (i) this.geo(mt, new THREE.SphereGeometry(r * 1.25, 8, 6), ...pts[i], 0, 0, 0, 1, 1, 1, col); } },
+  /** Smooth tapered tube swept along 3D polyline `pts` with parallel-transport frames, seam-welded normals and per-vertex colour. */
+  tube(mt, pts, rads, seg = 8, colFn, o = {}) {
+    const n = pts.length; if (n < 2) return;
+    const wc = this.world(pts[0].x, pts[0].y, pts[0].z), k = this.bucket(mt, wc.x, wc.z), W = seg + 1, s0 = k.p.length / 3;
+    const uScale = o.uScale ?? 1, vScale = o.vScale ?? 1, uOff = o.uOff ?? 0, vOff = o.vOff ?? 0;
+    const tang = [], lens = [0], N = new V3(), B = new V3(), T0 = new V3(), T1 = new V3(), tmp = new V3(), p = new V3(), C = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+      tang.push(new V3().subVectors(b, a).normalize());
+      if (i) lens.push(lens[i - 1] + pts[i].distanceTo(pts[i - 1]));
+    }
+    T0.copy(tang[0]);
+    if (Math.abs(T0.y) < .9) N.set(0, 1, 0); else N.set(1, 0, 0);
+    B.crossVectors(T0, N).normalize(); N.crossVectors(B, T0).normalize();
+    const pos = [], nrm = [], q = new THREE.Quaternion();
+    for (let i = 0; i < n; i++) {
+      if (i) {
+        T1.copy(tang[i]);
+        const dot = clamp(T0.dot(T1), -1, 1);
+        if (dot < .99999) {
+          tmp.crossVectors(T0, T1);
+          if (tmp.lengthSq() > 1e-8) { q.setFromAxisAngle(tmp.normalize(), Math.acos(dot)); N.applyQuaternion(q).normalize(); B.crossVectors(T1, N).normalize(); }
+        }
+        T0.copy(T1);
+      }
+      const t = i / (n - 1), r0 = rads[i], c0 = pts[i];
+      for (let j = 0; j <= seg; j++) {
+        const jj = j === seg ? 0 : j, a = jj / seg * TAU, ca = Math.cos(a), sa = Math.sin(a);
+        const rr = r0 * (o.disp ? o.disp(a, t, c0) : 1);
+        p.copy(c0).addScaledVector(N, ca * rr).addScaledVector(B, sa * rr);
+        pos.push(p.clone()); nrm.push(new V3());
+        const wp = p.clone().applyMatrix4(this.m);
+        k.p.push(wp.x, wp.y, wp.z);
+        k.u.push(j / seg * uScale + uOff, lens[i] * vScale + vOff);
+        C.set(0xffffff); if (colFn) colFn(t, a, p, C);
+        k.c.push(C.r, C.g, C.b);
+      }
+    }
+    const e1 = new V3(), e2 = new V3(), fn = new V3();
+    for (let i = 0; i < n - 1; i++) for (let j = 0; j < seg; j++) {
+      const a = i * W + j, b = a + 1, d = a + W, e = b + W;
+      k.i.push(s0 + a, s0 + b, s0 + d, s0 + b, s0 + e, s0 + d);
+      e1.subVectors(pos[b], pos[a]); e2.subVectors(pos[d], pos[a]); fn.crossVectors(e1, e2);
+      nrm[a].add(fn); nrm[b].add(fn); nrm[d].add(fn);
+      e1.subVectors(pos[e], pos[b]); e2.subVectors(pos[d], pos[b]); fn.crossVectors(e1, e2);
+      nrm[b].add(fn); nrm[e].add(fn); nrm[d].add(fn);
+    }
+    for (let i = 0; i < n; i++) {
+      const a = i * W, b = a + seg;
+      tmp.copy(nrm[a]).add(nrm[b]); nrm[a].copy(tmp); nrm[b].copy(tmp);
+    }
+    for (let i = 0; i < nrm.length; i++) {
+      const wn = nrm[i].lengthSq() > 1e-10 ? nrm[i].normalize().transformDirection(this.m) : tang[Math.floor(i / W)].clone().transformDirection(this.m);
+      k.n.push(wn.x, wn.y, wn.z);
+    }
+    if (o.capEnd) {
+      const last = n - 1, base = last * W, kc = k.p.length / 3;
+      const tip = pts[last].clone().addScaledVector(tang[last], rads[last] * (o.capLen ?? .45));
+      const wtip = tip.applyMatrix4(this.m), wn = tang[last].clone().transformDirection(this.m);
+      C.set(o.capCol ?? 0x9c8e7a);
+      k.p.push(wtip.x, wtip.y, wtip.z); k.n.push(wn.x, wn.y, wn.z); k.u.push(.5 + uOff, .5 + vOff); k.c.push(C.r, C.g, C.b);
+      for (let j = 0; j < seg; j++) {
+        const a = s0 + base + j, b = s0 + base + j + 1;
+        k.i.push(kc, a, b);
+      }
+    }
+  },
+  /** Smooth parametric cloth/surface with per-vertex colour, optional hole skipping, and custom UVs. */
+  clothGrid(mt, nu, nv, fn, opt = {}) {
+    const W = nu + 1, P = [], raw = [], N = [], C = new THREE.Color(), colArr = [];
+    for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+      const u = i / nu, v = j / nv, r = new V3(...fn(u, v, i, j));
+      raw.push(r); P.push(r.clone().applyMatrix4(this.m));
+      C.set(opt.col ?? 0xffffff); if (opt.colFn) opt.colFn(u, v, r, C, i, j);
+      colArr.push(C.r, C.g, C.b);
+    }
+    const at = (i, j) => raw[clamp(j, 0, nv) * W + clamp(i, 0, nu)], fl = opt.flip ? -1 : 1, e1 = new V3(), e2 = new V3();
+    for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+      e1.subVectors(at(i + 1, j), at(i - 1, j)); e2.subVectors(at(i, j + 1), at(i, j - 1));
+      const nn = new V3().crossVectors(e1, e2).multiplyScalar(fl);
+      if (nn.lengthSq() < 1e-10) nn.set(0, 1, 0); else nn.normalize();
+      N.push(nn.transformDirection(this.m));
+    }
+    const mid = P[Math.floor(P.length / 2)], k = this.bucket(mt, mid.x, mid.z), T = 1 / (TILE[mt] || 1), s0 = k.p.length / 3;
+    for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+      const q = j * W + i, p = P[q], nn = N[q], r = raw[q], u = i / nu, v = j / nv;
+      k.p.push(p.x, p.y, p.z); k.n.push(nn.x, nn.y, nn.z);
+      if (opt.uv) { const uv = opt.uv(u, v, r); k.u.push(uv[0], uv[1]); }
+      else if (Math.abs(nn.y) > .7) k.u.push(p.x * T, -p.z * T);
+      else k.u.push((r.x + r.z) * T, r.y * T);
+      k.c.push(colArr[q * 3], colArr[q * 3 + 1], colArr[q * 3 + 2]);
+    }
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      if (opt.skip && opt.skip(i, j, (i + .5) / nu, (j + .5) / nv)) continue;
+      const a = s0 + j * W + i, b = a + 1, d = a + W, e = b + W;
+      fl > 0 ? k.i.push(a, b, e, a, e, d) : k.i.push(a, e, b, a, d, e);
+    }
+  },
 });
 { const old = Builder.prototype.box; Builder.prototype.box = function (mt, x, y, z, w, h, d, o = {}) { const m = Math.min(w, h, d); if (o.uv || o.flat || m < .035 || NO_BEVEL.has(mt)) return old.call(this, mt, x, y, z, w, h, d, o); return this.bevelBox(mt, x, y, z, w, h, d, o, o.bevel ?? Math.min(mt === 'concrete' || mt === 'brick' ? .03 : .018, m * .2)); }; }
 

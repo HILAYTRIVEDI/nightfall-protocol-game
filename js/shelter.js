@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { PI, TAU, V3, clamp, lerp, mulberry } from './core.js';
 import { BoxG, CylG, merge } from './geometry.js';
 import { lump } from './rig.js';
-import { M, mat } from './materials.js';
+import { M, U, mat } from './materials.js';
 import { POSTS } from './posts.js';
+import { campAdd, campHas } from './campkit.js';
 import { Tex } from './textures.js';
 
 /* ============================================================================
@@ -36,10 +37,14 @@ function makeSignAtlas() {
     ['gear',     512, 480, 512,  112, '#23323e', '#6f8ea6', '#d8e4ec', 'SUPPLY · CH 04', 'TESSA / COMMS'],
     ['gen',      0,   608, 496,  104, '#8a6b20', '#181816', '#181816', 'GEN-01 · 240V', 'FEED UV PERIMETER'],
     ['notice',   512, 608, 512,  256, '#463729', '#2b2118', '#ddd5c0', 'DAY 1 / 19', ''],
-    ['dir_gate', 0,   728, 256,  64,  '#2f2a23', '#7a6c56', '#dfd6bf', '← GATE', ''],
-    ['dir_arms', 256, 728, 256,  64,  '#2a2f24', '#7e8355', '#d8ddb8', 'ARMS ↑', ''],
-    ['dir_med',  0,   800, 256,  64,  '#c2bbb0', '#8c2b22', '#822018', 'MED →', ''],
-    ['dir_gen',  256, 800, 256,  64,  '#5e4b22', '#201c16', '#eed484', 'GEN / CH 04 ↓', ''],
+    ['dir_gate', 0,   728, 256,  64,  '#2f2a23', '#b69b60', '#fff0c4', '← GATE', ''],
+    ['dir_arms', 256, 728, 256,  64,  '#2a2f24', '#a9ad70', '#f1f4cf', 'ARMS ↑', ''],
+    ['dir_med',  0,   800, 256,  64,  '#c2bbb0', '#8c2b22', '#4b100b', 'MED →', ''],
+    ['dir_gen',  256, 800, 256,  64,  '#5e4b22', '#201c16', '#fff0a0', 'GEN / CH 04 ↓', ''],
+    ['dir_gate_b', 0,   880, 256, 64, '#2f2a23', '#b69b60', '#fff0c4', 'GATE →', ''],
+    ['dir_arms_b', 256, 880, 256, 64, '#2a2f24', '#a9ad70', '#f1f4cf', 'ARMS ↓', ''],
+    ['dir_med_b',  512, 880, 256, 64, '#c2bbb0', '#8c2b22', '#4b100b', '← MED', ''],
+    ['dir_gen_b',  768, 880, 256, 64, '#5e4b22', '#201c16', '#fff0a0', 'GEN / CH 04 ↑', ''],
   ];
 
   const uv = {};
@@ -397,6 +402,20 @@ export function buildShelter(world, w, d) {
   const medCanvasList = [];
   const armsTarpList = [];
   const gearTarpList = [];
+  // Camp kit: where a Blender piece replaces code-built visuals, run the old code with the drawing switched off,
+  // so collisions and the random sequence stay exactly as before.
+  const newStall = campHas('corner');
+  const unseen = fn => {
+    const real = B.bucket, lists = [signList, uvGeos, armsTarpList], n = lists.map(l => l.length);
+    B.bucket = () => ({ p: [], n: [], u: [], c: [], i: [] });
+    try { fn(); } finally { B.bucket = real; lists.forEach((l, k) => { l.length = n[k]; }); }
+  };
+
+  // Drawing off, everything else (collisions, signs, random sequence) as before
+  // `shown` draws one thing normally from inside a hidden section (for parts a Blender piece does not replace)
+  const drawBucket = B.bucket;
+  const hidden = fn => { const real = B.bucket, lists = [uvGeos, medCanvasList, gearTarpList], n = lists.map(l => l.length); B.bucket = () => ({ p: [], n: [], u: [], c: [], i: [] }); try { fn(); } finally { B.bucket = real; lists.forEach((l, k) => { l.length = n[k]; }); } };
+  const shown = fn => { const off = B.bucket; B.bucket = drawBucket; try { fn(); } finally { B.bucket = off; } };
 
   // Helper to record a sign inside current B local transform
   const addSign = (key, sw, sh, x, y, z, yaw = 0, rx = 0, rz = 0) => {
@@ -407,6 +426,7 @@ export function buildShelter(world, w, d) {
   // ==========================================================================
   // 1. GROUND: dark worn damp asphalt, mud edges, desire paths & duckboards
   // ==========================================================================
+  const oldGround = () => {
   // Base tarmac subdivided into varied dark charcoal/olive-grey patches (flip: true so normals face +Y!)
   const gx = 16, gz = 16, gw = w - 4.6, gd = d - 4.6;
   B.grid('asphalt', gx, gz, (i, j) => {
@@ -447,6 +467,8 @@ export function buildShelter(world, w, d) {
   dirtPatch(9.8, 8.6, 5.2, 7.6, 0x584e40);    // SE mourning corner
   dirtPatch(0.5, 10.6, 9.6, 3.6, 0x5c5243);   // South sleeping strip
   dirtPatch(-4.0, -9.8, 4.6, 4.6, 0x625645);  // North entrance track
+  };
+  if (campHas('yard')) hidden(oldGround); else oldGround();
 
   // Subtle dark standing rainwater puddles (1 merged draw call, wet reflection at night!)
   const addPuddle = (x, z, rx, rz, rot = 0) => {
@@ -472,20 +494,24 @@ export function buildShelter(world, w, d) {
   duckboard(B, -10.0, 0.1, 3.0, 1.25, 0);
   duckboard(B, -6.9, 0.55, 2.8, 1.2, -0.22);
   duckboard(B, -3.9, 1.15, 2.4, 1.15, -0.18);
+  // The poured slabs read as flat dark squares on the new ground, so it replaces them
+  const slabs = fn => campHas('yard') ? hidden(fn) : fn();
+  slabs(() => {
   // Route B: Hub -> Shelter Building Front Door (lx=3.0, lz=-2.1)
   slabPath(B, 0.7, 0.5, 1.5, 1.2, 0.35, 0x6f6c64);
   slabPath(B, 1.9, -0.4, 1.4, 1.15, 0.15, 0x66645d);
   slabPath(B, 2.9, -1.35, 2.1, 1.4, 0, 0x767369); // doormat landing at building door
+  });
   // Route C: Hub -> Dr. Reyes Triage Tent (mouth at lx=5.0, lz=3.8)
   duckboard(B, 2.0, 2.4, 2.6, 1.15, -0.42);
-  slabPath(B, 4.1, 3.6, 1.6, 1.5, 0.04, 0x8d897e); // clean cream-grey triage threshold slab
+  slabs(() => slabPath(B, 4.1, 3.6, 1.6, 1.5, 0.04, 0x8d897e)); // triage threshold slab
   // Route D: Hub -> Tessa Quartermaster & Radio Corner (mouth at lx=-5.4, lz=4.4)
   duckboard(B, -2.9, 2.9, 2.8, 1.1, 0.62);
   // Route E: North Service Gate -> Kowalski Armorer Stall -> Main Hub
-  slabPath(B, -6.35, -10.8, 2.2, 1.8, 0.02, 0x66645c);
-  slabPath(B, -6.2, -8.3, 1.9, 1.6, -0.04, 0x625f58);
-  duckboard(B, -5.8, -5.5, 2.6, 1.15, PI / 2 + 0.08);
-  duckboard(B, -5.2, -2.7, 2.2, 1.1, PI / 2 - 0.18);
+  slabs(() => slabPath(B, -6.35, -10.8, 2.2, 1.8, 0.02, 0x66645c));
+  slabs(() => slabPath(B, -6.2, -8.3, 1.9, 1.6, -0.04, 0x625f58));
+  if (newStall) unseen(() => duckboard(B, -5.8, -5.5, 2.6, 1.15, PI / 2 + 0.08)); else duckboard(B, -5.8, -5.5, 2.6, 1.15, PI / 2 + 0.08);
+  if (newStall) unseen(() => duckboard(B, -5.2, -2.7, 2.2, 1.1, PI / 2 - 0.18)); else duckboard(B, -5.2, -2.7, 2.2, 1.1, PI / 2 - 0.18);
   // Route F: Tessa -> Generator Bay
   duckboard(B, -6.3, 6.7, 1.8, 0.9, PI / 2 + 0.12);
 
@@ -499,8 +525,8 @@ export function buildShelter(world, w, d) {
     B.box('paint', -7.4 + s * 1.72, 0.017, 8.4, 0.16, 0.004, 2.5, { col: 0xc49f30 });
   }
   // Subtle triage cross painted in front of Dr. Reyes' tent
-  B.box('paint', 3.9, 0.029, 3.6, 0.9, 0.004, 0.22, { col: 0x9b2e26 });
-  B.box('paint', 3.9, 0.029, 3.6, 0.22, 0.004, 0.9, { col: 0x9b2e26 });
+  B.box('paint', 3.9, campHas('yard') ? 0.014 : 0.029, 3.6, 0.9, 0.004, 0.22, { col: 0x9b2e26 });
+  B.box('paint', 3.9, campHas('yard') ? 0.014 : 0.029, 3.6, 0.22, 0.004, 0.9, { col: 0x9b2e26 });
 
   // ==========================================================================
   // 2. PERIMETER WALLS, WEST MAIN GATE GANTRY & NORTH SERVICE GATE
@@ -522,14 +548,19 @@ export function buildShelter(world, w, d) {
     world.wire(0, 2.84, 0, len);
   });
 
+  const oldWalls = () => {
   wallRun(-hx, -hz / 2 - 1.35, hz - 2.7, PI / 2);
   wallRun(-hx, hz / 2 + 1.35, hz - 2.7, PI / 2);
   wallRun(hx, 0, hz * 2, PI / 2);
   wallRun(0, hz, hx * 2, 0);
   wallRun(-hx + 2.4, -hz, 4.8, 0);
   wallRun((hx - 4.9) / 2, -hz, hx + 4.9, 0);
+  };
+  if (campHas('yard')) { hidden(oldWalls); campAdd(world.scene, 'yard'); } else oldWalls();
 
   // --- WEST MAIN GATE (steel truss gantry + swung-open barred gate leaves + crisp signs) ---
+  // Signs are not drawn into B, so they stay when the Blender gate replaces the drawing.
+  const westGate = () => {
   B.at(-hx, 0, 0, 0, () => {
     for (const s of [-1, 1]) {
       // Concrete plinth boots
@@ -593,9 +624,11 @@ export function buildShelter(world, w, d) {
   // Outer sandbag wings flanking West Main Gate + inner guard nook
   for (const s of [-1, 1]) world.sandbags(-hx - 1.35, s * 3.55, PI / 2, 2.4, 4);
   world.sandbags(-hx + 1.3, 3.6, -0.3, 2.2, 3);
+  };
+  if (campHas('gate')) { hidden(westGate); campAdd(world.scene, 'gate'); } else westGate();
   world.crateProp(-hx + 0.9, 4.9, 0.72);
   // Extra coil of spare razor wire on south wall corner
-  world.wire(-hx + 0.85, 0.05, 6.4, 1.6, PI / 2);
+  if (campHas('yard')) hidden(() => world.wire(-hx + 0.85, 0.05, 6.4, 1.6, PI / 2)); else world.wire(-hx + 0.85, 0.05, 6.4, 1.6, PI / 2);
 
   // --- NORTH SERVICE GATE (x = -7.8..-4.9, z = -13.0) ---
   B.at(-6.35, 0, -hz, 0, () => {
@@ -769,6 +802,7 @@ export function buildShelter(world, w, d) {
     const dirPlank = (key, sw, sh, px, py, pz, ry) => B.at(px, py, pz, ry, () => {
       B.box('wood', 0, -sh / 2 - 0.015, -0.016, sw + 0.04, sh + 0.03, 0.028, { col: 0x3b3026, bottom: true });
       addSign(key, sw, sh, 0, 0, 0.002, 0);
+      addSign(key + '_b', sw, sh, 0, 0, -0.033, PI);   // the back reads too, arrows turned round
     });
     dirPlank('dir_gate', 0.72, 0.18, -0.34, 1.98, 0.055, 0.05);
     dirPlank('dir_arms', 0.72, 0.18,  0.20, 1.76, 0.055, -0.18);
@@ -782,7 +816,7 @@ export function buildShelter(world, w, d) {
   // POSTS.arms = { x: 18.6, z: 16.1, yaw: 2.55 } -> local (-3.4, -5.4)
   // Open front faces West / South-West toward Spawn & Main Gate!
   // ==========================================================================
-  B.at(-1.5, 0, -5.4, 0, () => {
+  const stall = () => B.at(-1.5, 0, -5.4, 0, () => {
     // Lean-to spans local x: -3.2 .. 0 (flush on building wall!), z: -2.1 .. +2.1
     const depth = 3.2, halfZ = 2.05, backH = 2.95, frontH = 2.38;
     // Slight wooden duckboard floor platform inside stall
@@ -870,12 +904,14 @@ export function buildShelter(world, w, d) {
     world.slatCrate(-0.58, 0.68, 1.52, 0.52, -0.22, 0x8e8268, true);
     world.slatCrate(-1.35, 0, 1.72, 0.58, 0.3, 0x6e7654, true);
   });
+  if (newStall) { unseen(stall); campAdd(world.scene, 'corner'); } else stall();
 
   // ==========================================================================
   // 6. STATION 2 — DR. REYES (MEDIC'S CANVAS TRIAGE TENT)
   // Tent center: local (+7.2, +3.8), open front faces West (-X) toward hub!
   // POSTS.med = { x: 27.6, z: 25.3, yaw: 1.23 } -> local (+5.6, +3.8)
   // ==========================================================================
+  const medTent = () => {
   B.at(7.2, 0, 3.8, 0, () => {
     const hw = 2.25, hd = 2.05; // x: -2.25..+2.25 (mouth at -2.25), z: -2.05..+2.05
     const eaveH = 2.15, peakH = 3.08;
@@ -928,7 +964,7 @@ export function buildShelter(world, w, d) {
       });
       B.solid(0, 0, s * hd, hw * 2, eaveH, 0.12, { mat: 'cloth', novault: 1 });
       // Weighted sandbag ballast along outside base
-      world.sandbags(0, s * (hd + 0.24), 0, hw * 1.7, 1);
+      shown(() => world.sandbags(0, s * (hd + 0.24), 0, hw * 1.7, 1));
     }
     // Full back cream canvas wall (east side, x = +hw) reaching flush to y = 0 with triangular gable!
     pushCanvasGrid(medCanvasList, B, 8, 8, (i, j) => {
@@ -1027,14 +1063,17 @@ export function buildShelter(world, w, d) {
       uvFixture(B, uvGeos, 0.04, 2.66, 0, -PI / 2, 0.3, 0.95);
     });
     // Stacked medical crates beside east rear corner
-    world.slatCrate(1.65, 0, -0.5, 0.62, 0.18, 0xbcb6a6, true);
+    shown(() => world.slatCrate(1.65, 0, -0.5, 0.62, 0.18, 0xbcb6a6, true));
   });
+  };
+  if (campHas('medtent')) { hidden(medTent); campAdd(world.scene, 'medtent'); } else medTent();
 
   // ==========================================================================
   // 7. STATION 3 — TESSA (QUARTERMASTER & CH 04 RADIO CORNER)
   // Canopy covers local x: -9.6..-5.4, z: +2.8..+6.4 (open East/NE toward hub!)
   // POSTS.gear = { x: 16.0, z: 25.9, yaw: -1.06 } -> local (-6.0, +4.4)
   // ==========================================================================
+  const gearCorner = () => {
   B.at(-7.5, 0, 4.6, 0, () => {
     const hw = 2.1, hd = 1.8; // x: -2.1..+2.1, z: -1.8..+1.8
     const frontH = 2.86, backH = 2.28;
@@ -1123,6 +1162,7 @@ export function buildShelter(world, w, d) {
     });
 
     // Tall improvised District 4 Radio Antenna Mast (landmark silhouette!)
+    shown(() => {
     B.at(-hw + 0.15, 0, hd + 0.25, 0, () => {
       B.cyl('metal', 0, 3.85, 0, 0.055, 0.028, 7.7, 0x5d6264, 8);
       for (const hy of [5.2, 6.2, 7.1]) {
@@ -1136,6 +1176,7 @@ export function buildShelter(world, w, d) {
       sagRope(B, 'rubber', new V3(0, 6.4, 0), new V3(hw, frontH, -hd), 0.12, 0.008, 0x222222, 6, 3);
       sagRope(B, 'rubber', new V3(0, 6.4, 0), new V3(hw, frontH, hd), 0.12, 0.008, 0x222222, 6, 3);
     });
+    });
 
     // Caged UV tube fixture bolted cleanly under front roof beam (no valance clip)
     uvFixture(B, uvGeos, hw - 0.38, frontH - 0.14, -0.35, PI / 2, 0.20, 1.15);
@@ -1145,11 +1186,14 @@ export function buildShelter(world, w, d) {
     world.slatCrate(1.35, 0, -1.95, 0.62, -0.15, 0x6c6556, true);
     world.barrel(-0.1, -2.0, false, 0xb88f28);
   });
+  };
+  if (campHas('gear')) { hidden(gearCorner); campAdd(world.scene, 'gear'); } else gearCorner();
 
   // ==========================================================================
   // 8. GENERATOR BAY (EXACT world.gen position: local -7.4, +8.4)
   // ==========================================================================
   const Gpos = B.world(-7.4, 0, 8.4).clone();
+  const genBay = () => {
   B.at(-7.4, 0, 8.4, 0, () => {
     // Raised beveled concrete plinth
     B.box('concrete', 0, 0, 0, 3.15, 0.12, 2.15, { col: 0x6c6a62, bevel: 0.025 });
@@ -1189,6 +1233,8 @@ export function buildShelter(world, w, d) {
   // Small red jerrycan tucked cleanly beside generator plinth (clear of Tessa's guy rope!)
   B.box('metal', -5.55, 0, 9.15, 0.18, 0.38, 0.34, { col: 0x9c2e22, bevel: 0.015 });
   B.box('metal', -5.55, 0.38, 9.15, 0.06, 0.05, 0.18, { col: 0x7c2218, bottom: true });
+  };
+  if (campHas('generator')) { hidden(genBay); campAdd(world.scene, 'generator'); } else genBay();
 
   // ==========================================================================
   // 9. INDUSTRIAL UV MASTS (5 perimeter lamps — 1 merged uvBars draw call!)
@@ -1246,6 +1292,7 @@ export function buildShelter(world, w, d) {
   cableRun(B, [[1.1, 0.03, 12.15], [6.0, 0.03, 12.25], [11.75, 0.03, 12.25], [11.85, 0.18, 12.25]]);
   cableRun(B, [[11.85, 0.03, 12.10], [11.75, 0.03, 6.5], [10.9, 0.03, 1.3], [10.9, 0.18, 1.2]]);
   // Overhead warm camp festoon string lights (catenary wire + emissive amber bulbs — ZERO extra lights!)
+  const halos = [];
   const stringLine = (a, b, sag, nBulbs = 6) => {
     const A = new V3(...a), E = new V3(...b);
     sagRope(B, 'rubber', A, E, sag, 0.011, 0x1e1e1c, nBulbs * 2, 3);
@@ -1254,14 +1301,24 @@ export function buildShelter(world, w, d) {
       const p = A.clone().lerp(E, t);
       p.y -= Math.sin(t * PI) * sag;
       B.cyl('metal', p.x, p.y - 0.02, p.z, 0.016, 0.02, 0.04, 0x2c2a26, 5);
-      B.geo('glow', new THREE.SphereGeometry(0.052, 6, 5), p.x, p.y - 0.072, p.z, 0, 0, 0, 1, 1, 1, WARM_BULB);
+      const w = B.world(p.x, p.y - 0.072, p.z); halos.push(w.x, w.y, w.z);
+      B.geo('glow', new THREE.SphereGeometry(0.052, 10, 8), p.x, p.y - 0.072, p.z, 0, 0, 0, 0.76, 1.25, 0.76, WARM_BULB);
     }
   };
-  stringLine([-12.3, 4.12, 0.0], [-4.6, 2.48, -5.0], 0.45, 7);   // Main Gate -> Kowalski stall
+  stringLine([-12.3, 4.12, 0.0], [-4.6, 2.48, newStall ? -7.45 : -5.0], 0.45, 7);   // Main Gate -> Kowalski stall
   stringLine([-12.3, 4.12, 1.8], [-5.4, 2.86, 4.2], 0.48, 7);    // Main Gate -> Tessa canopy
   stringLine([-4.6, 2.48, -4.0], [3.0, 2.65, -2.0], 0.38, 7);    // Kowalski -> Shelter Door
   stringLine([3.0, 2.65, -0.4], [4.95, 2.22, 1.8], 0.30, 5);     // Shelter Porch -> Medic Tent north corner (keeps TRIAGE sign clear!)
   stringLine([-5.4, 2.86, 4.2], [4.95, 2.22, 5.8], 0.58, 9);     // Across central hub above fire to tent south corner!
+
+  // A soft glow round each bulb: one draw call, no lights; follows the warm lamps' strength
+  {
+    const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.2, 'rgba(255,255,255,0.35)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(halos, 3));
+    const mat = new THREE.PointsMaterial({ map: new THREE.CanvasTexture(c), color: 0xffa548, size: 0.55, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    const pts = new THREE.Points(geo, mat); pts.onBeforeRender = () => { mat.opacity = Math.max(0, U.uStn.value.y - 0.15) * 1.3 + 0.08; }; world.scene.add(pts);
+  }
 
   // ==========================================================================
   // 11. LIVING & SLEEPING TRACES (South sleeping nook, washing line, SE shrine)

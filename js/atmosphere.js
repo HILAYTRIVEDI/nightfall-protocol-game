@@ -28,12 +28,32 @@ class Atmosphere {
     this.points = []; for (let i = 0; i < N_POINT; i++) { const p = new THREE.PointLight(0xffffff, 0, 20, 2); p.position.set(0, -50, 0); scene.add(p); this.points.push(p); }
     this.muzzle = this.points[N_POOL]; this.flares = [this.points[N_POOL + 1], this.points[N_POOL + 2]]; this.bounce = this.points[N_POOL + 3]; this.bounce.distance = 11; this.bounce.decay = 1.5; this.muzzle.distance = 26; this.muzzle.color.set(0xffc070);
     this.k = { fog: new THREE.Color(), top: new THREE.Color(), hor: new THREE.Color(), hs: new THREE.Color(), hg: new THREE.Color(), sun: new THREE.Color() };
-    this.skyU = { top: { value: this.k.top }, hor: { value: this.k.hor }, fog: { value: this.k.fog }, sd: { value: new V3(0, 1, 0) }, sc: { value: this.k.sun }, cl: { value: .5 }, uTime: U.uTime, night: { value: 0 }, bolt: { value: 0 }, rain: U.uRain };
+    this.skyU = { top: { value: this.k.top }, hor: { value: this.k.hor }, fog: { value: this.k.fog }, sd: { value: new V3(0, 1, 0) }, sc: { value: this.k.sun }, cl: { value: .5 }, uTime: U.uTime, night: { value: 0 }, bolt: { value: 0 }, dark: { value: 0 }, rain: U.uRain, uNoise: U.uNoise };
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(320, 32, 20), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: this.skyU, vertexShader: `varying vec3 vD; void main(){ vD=position; vec4 p=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); gl_Position=p.xyww; }`,
-      fragmentShader: `uniform vec3 top,hor,fog,sd,sc; uniform float cl,uTime,night,bolt,rain; varying vec3 vD; float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5);} float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);} float fb(vec2 p){float a=.5,r=0.;for(int i=0;i<5;i++){r+=a*n(p);p=p*2.03+7.1;a*=.5;}return r;}
-      void main(){ vec3 d=normalize(vD); float y=max(d.y,0.); vec3 c=mix(hor,top,pow(y,.5)); vec2 p=d.xz/(y+.14); float q=fb(p*.9+uTime*.012)+.35*fb(p*2.6-uTime*.02); q=smoothstep(.45,1.05,q); float s=max(dot(d,sd),0.);
-        c=mix(c,mix(hor,vec3(dot(hor,vec3(.33))),.4)*cl*1.7,q*.75); float cover=1.-q*.85; c+=sc*pow(s,24.)*.25*(1.-night*.6); float moon=smoothstep(.99935,.99955,s); float cr=.72+.28*fb(d.xy*60.); c+=night*cover*(moon*vec3(.95,1.,1.02)*.5*cr+pow(s,400.)*.05+pow(s,30.)*.006); float st=step(.9975,h(floor(d.xz/(y+.4)*160.)))*night*cover*step(.15,y); c+=st*.025*(1.-rain)*h(floor(d.xz*400.));
-        c+=bolt*vec3(.5,.6,.9)*(.25+q)*exp(-3.*y); c=mix(fog,c,smoothstep(.04,.62,d.y)); gl_FragColor=vec4(c,1.); }` })); this.sky.frustumCulled = false; this.sky.renderOrder = 10;     // after everything solid, so hidden sky is never shaded
+      // Clouds are taps of the shared noise map, not sine hashes. The city keeps to one rule: nearer = closer to fog colour, so fogged real towers always sit in front of it.
+      fragmentShader: `uniform vec3 top,hor,fog,sd,sc; uniform float cl,uTime,night,dark,bolt,rain; uniform sampler2D uNoise; varying vec3 vD;
+      float h(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+      float dens(vec2 p){ float w=uTime*.0011; return texture2D(uNoise,p*.10+vec2(w,w*.4)).r*.40+texture2D(uNoise,p*.23+vec2(w*2.1,-w)).g*.34+texture2D(uNoise,p*.56-w).b*.26; }
+      /** One ring of n ruined blocks. a = turn 0..1, e = tangent of elevation. x: cover, y: lit window. */
+      vec2 ring(float a,float e,float n,float k,float lo,float hi,float soft){ float x=a*n,i=floor(x),f=x-i,r=h(vec2(i,k)),r2=h(vec2(i,k+7.)),r3=h(vec2(i,k+13.)),u=f-.5,hw=.34+.17*r3;
+        float H=lo+hi*r*r*(.55+.45*sin(a*18.85+k)); H*=step(.16,r2)*.8+.2; if(abs(u)>hw*(.45+.4*r2)) H*=.62+.3*r3; if(abs(u)>hw) H=lo*.45;
+        float up=H; if(r3>.42) H-=(.25+.35*r2)*H*smoothstep(-.35,.4,u*(r2>.5?1.:-1.))+.035*h(vec2(floor(f*11.),i+k)); else if(r2>.45) H+=.05*step(abs(u-.06),.012);
+        float m=smoothstep(-soft,soft,H-e); vec2 g=vec2(f*13.,e*n*2.1),c=abs(fract(g)-.5); float pane=step(c.x,.27)*step(c.y,.3)*step(abs(u),hw*.9), hv=h(floor(g)+i*3.7+k);
+        m*=1.-.55*pane*step(up*.52,e)*step(.55,fract(r*7.3))*step(.35,hv); return vec2(m,m*pane*step(.955,hv)*step(e,H-.012)); }
+      void main(){ vec3 d=normalize(vD); float y=max(d.y,0.),s=max(dot(d,sd),0.),s2=s*s,s8=s2*s2*s2*s2; vec2 p=d.xz/(y+.24); vec3 sky=mix(hor,top,sqrt(y));
+        float hi=smoothstep(.35,.85,texture2D(uNoise,vec2(p.x*.05+p.y*.03,p.y*.16-p.x*.05)+uTime*.0006).g)*.6, q=dens(p), qs=dens(p+normalize(sd.xz)*.24), b=smoothstep(.34,.54,q), lit=clamp(.36+(q-qs)*4.6,0.,1.), rim=b*(1.-b)*4.;
+        float pw=mix(.85,.11,night); vec3 L=hor*(.9+cl)+sc*pw*(.10+.55*s8), D=mix(top,hor,.22)*mix(.72,.9,night);
+        vec3 c=sky*1.05+sc*pw*s8*s8*.30; c=mix(c,L*.85,hi*.45); c=mix(c,mix(D,L,lit*(1.-.55*smoothstep(.52,.72,q))),b*.94); c+=sc*pw*rim*(.10+s8*.6)*lit;
+        float open=1.-b*.9; if(night>0.){ float moon=smoothstep(.99935,.99955,s); c+=night*(open*moon*vec3(.95,1.,1.02)*.5*(.72+.28*texture2D(uNoise,d.xy*3.).r)+(open*.6+.4)*(pow(s,400.)*.06+s8*s8*s8*.02)); c+=step(.9982,h(floor(d.xz/(y+.4)*160.)))*night*open*open*step(.15,y)*.025*(1.-rain)*h(floor(d.xz*400.)); }
+        c+=bolt*vec3(.5,.6,.9)*(.25+b*lit)*exp(-3.*y); float e=d.y/max(length(d.xz),.001); c=mix(fog,c,smoothstep(-.02,.34,e)*(1.-.35*rain));
+        if(e<.62){ float a=atan(d.x,d.z)*.1591549+.5, up=max(e,0.); vec3 bk=c;
+          // smoke: five slow columns, one per fifth of the horizon, leaning downwind; three have a fire at the foot
+          float k=floor(a*5.),kr=h(vec2(k,3.)),z=(a*5.-k-.22-.3*kr)*1.2566,v=up/.55; z-=.30*v*v+.05*v+.02*sin(up*22.-uTime*.12+k); float wd=.018+.13*v,sm=textureLod(uNoise,vec2(z*1.6+kr,up*1.5-uTime*.006),0.).r*.6+textureLod(uNoise,vec2(z*4.,up*3.6-uTime*.013),0.).g*.4;
+          float col=smoothstep(1.,.15,abs(z)/wd+(sm-.5)*1.3)*smoothstep(1.,.35,v)*(.35+.65*sm), fire=step(.3,kr)*dark*(.42+.10*sin(uTime*2.3+k*9.)*sin(uTime*3.7)), gl=exp(-(z*z*14.+up*up*46.))*fire;
+          vec2 r3=ring(a,e,113.,3.,.075,.17,.0022), r2=ring(a,e,71.,41.,.06,.25,.0016), r1=ring(a,e,43.,83.,.035,.25,.0012);
+          c=mix(c,mix(fog,bk,.55),r3.x); c=mix(c,mix(fog*.8,vec3(.16,.042,.011),clamp(gl*.9,0.,1.)),col*.8); c+=vec3(.20,.050,.010)*gl; c=mix(c,mix(fog,bk,.24),r2.x); c+=vec3(.05,.013,.003)*gl; c=mix(c,fog*.93,r1.x);
+          c+=vec3(.42,.24,.09)*dark*dark*(r2.y*.5+r1.y)*(1.-.5*r1.x*(1.-r1.y)); c=mix(fog,c,smoothstep(.0,.10,e)); }
+        gl_FragColor=vec4(c,1.); }` })); this.sky.frustumCulled = false; this.sky.renderOrder = 10;     // after everything solid, so hidden sky is never shaded
     scene.add(this.sky);
     this.dir = new V3(); this.bolt = 0; this.exposure = 1; this.order = []; this.buildEnvironments(renderer);
     this.t = 0; this.night = 0; this.bolt = 0; this.exposure = 1; this.order = [];
@@ -50,7 +70,7 @@ class Atmosphere {
     if (t < D - 30) { a = 'day'; b = 'day'; m = 0; } else if (t < D + 8) { a = 'day'; b = 'dusk'; m = sstep(D - 30, D + 8, t); } else if (t < K + 4) { a = 'dusk'; b = 'night'; m = sstep(D + 8, K + 4, t); } else if (t < N - 4) { a = b = 'night'; m = 0; } else if (t < N + 9) { a = 'night'; b = 'dawn'; m = sstep(N - 4, N + 9, t); } else { a = 'dawn'; b = 'day'; m = sstep(N + 9, T + 0.01, t); }
     const A = PAL[a], B = PAL[b], k = this.k; for (const c in k) k[c].copy(A[c]).lerp(B[c], m); const L = (q) => lerp(A[q], B[q], m);
     this.scene.fog.color.copy(k.fog); this.scene.fog.density = L('den'); this.hemi.color.copy(k.hs); this.hemi.groundColor.copy(k.hg); this.hemiI = L('hi'); this.sun.color.copy(k.sun); this.sun.intensity = L('si'); this.scene.environmentIntensity = L('env'); if (this.envs) this.scene.environment = this.envs[m > .5 ? b : a]; this.exposure = L('exp'); this.skyU.cl.value = L('cloud');
-    this.night = clamp((a === 'night' ? 1 - m : 0) + (b === 'night' && a !== 'night' ? m : 0)); this.dark = clamp(this.night + (a === 'dusk' ? 1 - m : 0) * .55 + (b === 'dusk' ? m * .55 : 0) + (b === 'dawn' ? m * .5 : 0) + (a === 'dawn' ? (1 - m) * .5 : 0)); this.skyU.night.value = this.night; U.uRimC.value.copy(this.night > .5 ? k.sun : k.hor).multiplyScalar(this.night > .5 ? .055 : .10); U.uSkyH.value.copy(k.hor); U.uSkyT.value.copy(k.top);
+    this.night = clamp((a === 'night' ? 1 - m : 0) + (b === 'night' && a !== 'night' ? m : 0)); this.dark = clamp(this.night + (a === 'dusk' ? 1 - m : 0) * .55 + (b === 'dusk' ? m * .55 : 0) + (b === 'dawn' ? m * .5 : 0) + (a === 'dawn' ? (1 - m) * .5 : 0)); this.skyU.night.value = this.night; this.skyU.dark.value = this.dark; U.uRimC.value.copy(this.night > .5 ? k.sun : k.hor).multiplyScalar(this.night > .5 ? .055 : .10); U.uSkyH.value.copy(k.hor); U.uSkyT.value.copy(k.top);
     // sun sinks toward the west avenue; the moon takes over behind the player's usual heading
     if (this.night > .5) this.dir.set(.52, .66, -.54); else { const e = t < K ? lerp(1.05, .2, sstep(0, D + 14, t)) : .3; this.dir.set(-Math.cos(e) * .62, Math.sin(e), -Math.cos(e) * .78); }
     this.dir.normalize(); this.sun.intensity *= Math.abs(this.night - .5) * 2 * .9 + .1; this.skyU.sd.value.copy(this.dir);

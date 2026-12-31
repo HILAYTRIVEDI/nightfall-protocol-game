@@ -232,17 +232,18 @@ const Tex = (() => {
       const sc = cracks(24, 9, .65);
       return make((u, v, i, o) => {
         const n = fbm(u, v, 28, 6, 4), fg = vn(u * 384, v * 384, 384, 21);
-        const sp = cellId(((Math.floor(u * 48 + n * 2.5) % 48) + 48) % 48, ((Math.floor(v * 48 + n * 3) % 48) + 48) % 48, 2);
-        const zone = sstep(.48, .72, fbm(u, v, 3, 25, 4));
-        const rust = sstep(.70 - zone * .13, .755 - zone * .10, fbm(u, v, 14, 28, 5));
-        const run = Math.pow(fbm2(u, v, 56, 4, 66, 3), 3.4) * zone * 1.4;
+        // Paint stays nearly uniform (broad patches read as polka dots once tinted per panel);
+        // rust is thin downward streaks in a few weathered zones, never round blobs.
+        const zone = sstep(.38, .62, fbm(u, v, 4, 25, 4));
+        const rust = sstep(.46, .68, fbm2(u, v, 40, 3, 10, 4)) * (.3 + zone * .7);
+        const run = sstep(.50, .74, fbm2(u, v, 96, 2, 66, 3)) * (.25 + zone * .5);
         const bloom = sstep(.56, .78, fbm(u, v, 6, 81, 4));
-        const k = clamp(rust + run * .65);
-        const g = .50 + (sp - .5) * .06 + (n - .5) * .08 + (fg - .5) * .04 + bloom * .08;
+        const k = clamp(rust * .65 + run * .4);
+        const g = .49 + (n - .5) * .035 + (fg - .5) * .018 + bloom * .025;
         const rr = .28 + (n - .5) * .20 + (fg - .5) * .05;
-        const ro = clamp(lerp(.48 + sp * .10 + bloom * .30 + (fg - .5) * .06, .92, k), .36, .98);
-        const me = clamp(lerp(.65 - bloom * .45, 0, k), 0, .82);
-        set(o, lerp(g, rr * 1.12, k), lerp(g * 1.0, rr * .59, k), lerp(g * 1.01, rr * .35, k), ro, me, rust * n * .22 + (n - .5) * .04 - sc[i] * .10);
+        const ro = clamp(lerp(.53 + bloom * .30 + (fg - .5) * .06, .92, k), .36, .98);
+        const me = clamp(lerp(.18 - bloom * .10, 0, k), 0, .3);
+        set(o, lerp(g, rr * 1.12, k), lerp(g * 1.0, rr * .68, k), lerp(g * 1.01, rr * .46, k), ro, me, rust * n * .22 + (n - .5) * .04 - sc[i] * .10);
       }, .85);
     },
     tiles() {   // grimy abandoned shop floor: 30 cm worn vinyl/ceramic checker, dusty grout, scuffed matte finish
@@ -374,20 +375,262 @@ const Tex = (() => {
     cell(640, 1472, 384, 64, (w, h) => { q.translate(w, 0); q.scale(-1, 1); q.strokeStyle = tone(225); q.lineCap = 'round'; const L = { H: [[0, 0, 0, 1], [.8, 0, .8, 1], [0, .5, .8, .48]], E: [[0, 0, 0, 1], [0, 0, .7, .03], [0, .5, .6, .5], [0, 1, .75, .97]], L: [[0, 0, .03, 1], [.03, 1, .7, .98]], P: [[0, 0, .02, 1.05], [0, 0, .7, .1], [.7, .1, .66, .45], [.66, .45, 0, .55]], U: [[0, 0, .05, .9], [.05, .9, .7, .95], [.7, .95, .75, 0]], S: [[.75, .05, .1, .1], [.1, .1, .1, .45], [.1, .45, .72, .55], [.72, .55, .65, .95], [.65, .95, 0, 1]] }; let x = 34; for (const ch of 'HELP US') { if (ch === ' ') { x += 26; continue; } const sy = rr(-3, 3); const sc = rr(.85, 1.15), an = rr(-.1, .1); for (const [a, b, d, e] of L[ch]) { const bx = rr(-4, 4), by = rr(-3, 3); for (let k = 0; k < 6; k++) { q.globalAlpha = rr(.12, .34); q.lineWidth = rr(1.5, 6); q.beginPath(); q.moveTo(x + (a + b * an) * 32 * sc + rr(-1, 1), 10 + sy + b * 36 * sc + rr(-1, 1)); q.quadraticCurveTo(x + ((a + d) / 2 + (b + e) / 2 * an) * 32 * sc + bx, 10 + sy + (b + e) * 18 * sc + by, x + (d + e * an) * 32 * sc + rr(-2, 2), 10 + sy + e * 36 * sc + rr(-2, 3)); q.stroke(); } if (e > .8 && R() < .5) { q.globalAlpha = .3; q.lineWidth = 1.4; q.beginPath(); q.moveTo(x + d * 32 * sc, 44); q.lineTo(x + d * 32 * sc + 1, 62); q.stroke(); } } x += 46; } });   // written from the inside, so it reads backwards
     return wrap(c2, true);
   }
-  /** Radial/soft sprites for particles, decals, the flashlight cookie. */
+  /** 2x2 blood decal atlas: [0] directional burst, [1] wall drip, [2] ground pool, [3] spray spatter. */
   function splat() {
-    const [c, g] = canvas(256); const blob = (x, y, r) => { const q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, '#fff'); q.addColorStop(.72, '#fffd'); q.addColorStop(1, '#fff0'); g.fillStyle = q; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); };
-    blob(128, 128, 50); for (let i = 0; i < 60; i++) { const a = rng() * TAU, d = 28 + rng() * rng() * 95; blob(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, (3 + rng() * 17) * (1 - d / 155)); }
-    return wrap(c, true);
+    const N = 512, H = 256, [c, g] = canvas(N), [cr, gr] = canvas(N), r = mulberry(9137), rr = (a, b) => a + r() * (b - a);
+    g.clearRect(0, 0, N, N); gr.fillStyle = 'rgb(255,215,0)'; gr.fillRect(0, 0, N, N);
+    const clip = (cx, cy, fn) => {
+      g.save(); g.beginPath(); g.rect(cx + 4, cy + 4, H - 8, H - 8); g.clip(); g.translate(cx, cy);
+      gr.save(); gr.beginPath(); gr.rect(cx + 4, cy + 4, H - 8, H - 8); gr.clip(); gr.translate(cx, cy);
+      fn(); g.restore(); gr.restore();
+    };
+    // Paint organic dark-crimson blood blob into both albedo and roughness (wet core ~0.10, dry edge ~0.82).
+    const bloodBlob = (x, y, rad, rx = 1, ry = 1, rot = 0, dark = 0, a = 1) => {
+      g.save(); g.translate(x, y); g.rotate(rot); g.scale(rx, ry);
+      const q = g.createRadialGradient(0, 0, 0, 0, 0, rad);
+      const r0 = Math.round(lerp(96, 40, dark)), g0 = Math.round(lerp(9, 4, dark)), b0 = Math.round(lerp(7, 3, dark));
+      const r1 = Math.round(lerp(82, 34, dark)), g1 = Math.round(lerp(7, 3, dark)), b1 = Math.round(lerp(6, 2, dark));
+      q.addColorStop(0, `rgba(${r0},${g0},${b0},${a})`);
+      q.addColorStop(.68, `rgba(${r1},${g1},${b1},${a * .96})`);
+      q.addColorStop(.90, `rgba(${r1},${g1},${b1},${a * .55})`);
+      q.addColorStop(1, `rgba(${r1},${g1},${b1},0)`);
+      g.fillStyle = q; g.beginPath(); g.arc(0, 0, rad, 0, TAU); g.fill(); g.restore();
+      gr.save(); gr.translate(x, y); gr.rotate(rot); gr.scale(rx, ry);
+      const rq = gr.createRadialGradient(0, 0, 0, 0, 0, rad);
+      const rv = Math.round(lerp(18, 46, dark));
+      rq.addColorStop(0, `rgba(255,${rv},14,${a * .95})`);
+      rq.addColorStop(.72, `rgba(255,${rv + 26},10,${a * .75})`);
+      rq.addColorStop(1, 'rgba(255,215,0,0)');
+      gr.fillStyle = rq; gr.beginPath(); gr.arc(0, 0, rad, 0, TAU); gr.fill(); gr.restore();
+    };
+    const streak = (x, y, ang, len, w, dark = .2) => {
+      g.save(); g.translate(x, y); g.rotate(ang);
+      const q = g.createLinearGradient(0, 0, len, 0);
+      const r0 = Math.round(lerp(92, 40, dark));
+      q.addColorStop(0, `rgba(${r0},7,6,.96)`); q.addColorStop(.72, `rgba(${Math.round(r0 * .88)},6,5,.86)`); q.addColorStop(1, `rgba(${Math.round(r0 * .78)},5,4,0)`);
+      g.fillStyle = q; g.beginPath(); g.moveTo(0, -w); g.quadraticCurveTo(len * .55, -w * .55, len, -w * .15); g.arc(len, 0, w * .38, -Math.PI / 2, Math.PI / 2); g.quadraticCurveTo(len * .55, w * .55, 0, w); g.closePath(); g.fill(); g.restore();
+      gr.save(); gr.translate(x, y); gr.rotate(ang); gr.fillStyle = 'rgba(255,42,10,.7)';
+      gr.beginPath(); gr.moveTo(0, -w * .8); gr.lineTo(len, 0); gr.lineTo(0, w * .8); gr.closePath(); gr.fill(); gr.restore();
+    };
+    // Cell (0,0): directional arterial burst splat
+    clip(0, 0, () => {
+      for (let i = 0; i < 12; i++) bloodBlob(128 + rr(-20, 20), 128 + rr(-20, 20), rr(20, 42), rr(.75, 1.35), rr(.7, 1.25), r() * TAU, rr(.1, .55), .92);
+      for (let i = 0; i < 24; i++) { const a = r() * TAU, L = rr(32, 108) * (r() < .35 ? 1.05 : .7); streak(128 + Math.cos(a) * rr(8, 28), 128 + Math.sin(a) * rr(8, 28), a + rr(-.12, .12), L, rr(1.8, 6.2), rr(.05, .45)); }
+      for (let i = 0; i < 65; i++) { const a = r() * TAU, d = rr(28, 114); bloodBlob(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, rr(2.2, 8.5) * (1 - d / 160), rr(1, 2.2), rr(.5, .85), a, rr(.05, .6), rr(.7, .98)); }
+      bloodBlob(128, 128, 30, 1.1, .95, r() * TAU, .75, .7);
+    });
+    // Cell (1,0) -> atlas offset (.5, .5) in WebGL Y-up: wall impact with vertical gravity drips
+    clip(H, 0, () => {
+      for (let i = 0; i < 10; i++) bloodBlob(128 + rr(-26, 26), 86 + rr(-18, 22), rr(16, 36), rr(.8, 1.4), rr(.7, 1.15), r() * TAU, rr(.1, .5), .94);
+      for (let i = 0; i < 16; i++) { const a = r() * TAU; streak(128 + Math.cos(a) * 14, 86 + Math.sin(a) * 12, a, rr(22, 68), rr(1.6, 4.8), rr(.1, .45)); }
+      for (let i = 0; i < 11; i++) {
+        const dx = 128 + rr(-46, 46), dy0 = 84 + rr(-6, 24), len = rr(36, 148), w = rr(2.2, 5.8);
+        streak(dx, dy0, Math.PI / 2 + rr(-.06, .06), len, w, rr(.15, .5));
+        bloodBlob(dx + rr(-1, 1), dy0 + len, w * rr(1.3, 1.9), .9, 1.25, 0, .25, .95);
+      }
+      for (let i = 0; i < 42; i++) { const a = r() * TAU, d = rr(22, 92); bloodBlob(128 + Math.cos(a) * d, 86 + Math.sin(a) * d * .85, rr(1.8, 5.5), 1, rr(.8, 1.3), 0, rr(.05, .55), rr(.65, .95)); }
+      bloodBlob(128, 86, 26, 1.15, .9, 0, .72, .72);
+    });
+    // Cell (0,1) -> ground glossy blood pool (thick dark coagulated center + wet crimson rim)
+    clip(0, H, () => {
+      for (let y = 12; y < H - 12; y += 2) for (let x = 12; x < H - 12; x += 2) {
+        const u = (x - 128) / 108, v = (y - 128) / 102, d = Math.hypot(u, v);
+        const n = fbm(x / H, y / H, 6, 71, 4), n2 = fbm(x / H, y / H, 15, 29, 3);
+        const edge = d + (n - .5) * .62 + (n2 - .5) * .22;
+        if (edge > .88) continue;
+        const a = 1 - sstep(.72, .88, edge);
+        const core = 1 - sstep(.18, .72, edge);
+        const rim = sstep(.56, .78, edge);
+        const R = Math.round(lerp(lerp(90, 34, core), 66, rim * .55) * (.86 + n2 * .26));
+        const G = Math.round(lerp(lerp(8, 3, core), 6, rim * .45));
+        const B = Math.round(lerp(lerp(7, 3, core), 5, rim * .45));
+        g.fillStyle = `rgba(${R},${G},${B},${(a * lerp(.86, .99, core)).toFixed(3)})`; g.fillRect(x, y, 2, 2);
+        const rv = Math.round(lerp(12, 58, rim) * (.85 + n2 * .22));
+        gr.fillStyle = `rgba(255,${rv},18,${(a * .96).toFixed(3)})`; gr.fillRect(x, y, 2, 2);
+      }
+      for (let i = 0; i < 38; i++) { const a = r() * TAU, d = rr(64, 112); bloodBlob(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, rr(2.5, 9), rr(.9, 1.6), rr(.7, 1.1), a, rr(.1, .5), rr(.75, .95)); }
+    });
+    // Cell (1,1) -> fine spray / droplet cluster
+    clip(H, H, () => {
+      for (let i = 0; i < 6; i++) bloodBlob(128 + rr(-24, 24), 128 + rr(-24, 24), rr(14, 26), rr(.9, 1.4), rr(.7, 1.1), r() * TAU, rr(.05, .4), .85);
+      for (let i = 0; i < 110; i++) { const a = r() * TAU, d = Math.pow(r(), .75) * 114; bloodBlob(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, rr(1.4, 7.2) * (1 - d / 165), rr(1, 2.1), rr(.55, .95), a + rr(-.2, .2), rr(.0, .6), rr(.55, .95)); }
+    });
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+    const tr = new THREE.CanvasTexture(cr); tr.anisotropy = 4;
+    t.userData = { atlas: 2, kind: 'blood', baseColor: 0xffffff, roughness: 1, metalness: .06, opacity: .96, rm: tr };
+    return t;
   }
-  function hole() { const [c, g] = canvas(64), q = g.createRadialGradient(32, 32, 2, 32, 32, 30); q.addColorStop(0, '#fff'); q.addColorStop(.3, '#fff'); q.addColorStop(.45, '#fff8'); q.addColorStop(1, '#fff0'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); return wrap(c, true); }
+  /** 2x2 material bullet hole atlas: [0] concrete, [1] metal burr, [2] wood splinters, [3] heavy crater. */
+  function hole() {
+    const N = 256, H = 128, [c, g] = canvas(N), [cr, gr] = canvas(N), r = mulberry(4421), rr = (a, b) => a + r() * (b - a);
+    g.clearRect(0, 0, N, N); gr.fillStyle = 'rgb(255,235,0)'; gr.fillRect(0, 0, N, N);
+    const clip = (cx, cy, fn) => {
+      g.save(); g.beginPath(); g.rect(cx + 2, cy + 2, H - 4, H - 4); g.clip(); g.translate(cx, cy);
+      gr.save(); gr.beginPath(); gr.rect(cx + 2, cy + 2, H - 4, H - 4); gr.clip(); gr.translate(cx, cy);
+      fn(); g.restore(); gr.restore();
+    };
+    const pit = (rad, col = '#070606', rim = 'rgba(22,20,18,.65)') => {
+      const q = g.createRadialGradient(64, 64, rad * .15, 64, 64, rad * 1.45);
+      q.addColorStop(0, col); q.addColorStop(.52, col); q.addColorStop(.78, rim); q.addColorStop(1, 'rgba(10,10,10,0)');
+      g.fillStyle = q; g.beginPath(); g.arc(64, 64, rad * 1.45, 0, TAU); g.fill();
+    };
+    const poly = (rad, n, jag, fill, stroke, lw = 0, sq = 1) => {
+      g.beginPath();
+      for (let i = 0; i < n; i++) { const a = i / n * TAU, d = rad * rr(1 - jag, 1 + jag); const px = 64 + Math.cos(a) * d, py = 64 + Math.sin(a) * d * sq; if (i) g.lineTo(px, py); else g.moveTo(px, py); }
+      g.closePath(); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); }
+    };
+    const crack = (a0, r0, len, w, col = 'rgba(18,16,15,.85)') => {
+      g.strokeStyle = col; g.lineWidth = w; g.lineCap = 'round'; g.beginPath();
+      let x = 64 + Math.cos(a0) * r0, y = 64 + Math.sin(a0) * r0, a = a0; g.moveTo(x, y);
+      for (let k = 0; k < 5; k++) { a += rr(-.35, .35); x += Math.cos(a) * len / 5; y += Math.sin(a) * len / 5; g.lineTo(x, y); }
+      g.stroke();
+    };
+    // Cell (0,0): concrete / brick spall crater
+    clip(0, 0, () => {
+      const dust = g.createRadialGradient(64, 64, 14, 64, 64, 58);
+      dust.addColorStop(0, 'rgba(175,170,162,.68)'); dust.addColorStop(.55, 'rgba(155,150,142,.42)'); dust.addColorStop(1, 'rgba(140,136,128,0)');
+      g.fillStyle = dust; g.beginPath(); g.arc(64, 64, 58, 0, TAU); g.fill();
+      poly(33, 14, .24, 'rgba(138,133,125,.92)', 'rgba(195,190,180,.55)', 1.5);
+      for (let i = 0; i < 9; i++) crack(r() * TAU, rr(18, 28), rr(18, 34), rr(.9, 2.0), 'rgba(22,20,18,.78)');
+      poly(20, 11, .28, '#282522'); pit(15, '#070606', 'rgba(32,29,26,.85)');
+      for (let i = 0; i < 24; i++) { const a = r() * TAU, d = rr(22, 48); g.fillStyle = r() < .5 ? 'rgba(205,198,186,.65)' : 'rgba(55,52,48,.65)'; g.fillRect(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, rr(1.5, 4), rr(1.5, 3.5)); }
+      gr.fillStyle = 'rgb(255,245,0)'; gr.fillRect(0, 0, H, H);
+    });
+    // Cell (1,0): metal bullet hole with shiny rolled burr & scorch ring
+    clip(H, 0, () => {
+      const sc = g.createRadialGradient(64, 64, 14, 64, 64, 54);
+      sc.addColorStop(0, 'rgba(20,18,16,.85)'); sc.addColorStop(.52, 'rgba(32,28,26,.42)'); sc.addColorStop(1, 'rgba(20,20,20,0)');
+      g.fillStyle = sc; g.beginPath(); g.arc(64, 64, 54, 0, TAU); g.fill();
+      // rolled shiny steel petals
+      for (let i = 0; i < 12; i++) {
+        const a = i / 12 * TAU + rr(-.12, .12), L = rr(20, 34);
+        g.save(); g.translate(64, 64); g.rotate(a);
+        const pg = g.createLinearGradient(12, 0, L, 0);
+        pg.addColorStop(0, '#5a5f64'); pg.addColorStop(.55, '#c8d0d8'); pg.addColorStop(1, 'rgba(210,218,225,0)');
+        g.fillStyle = pg; g.beginPath(); g.moveTo(11, -5.5); g.lineTo(L, 0); g.lineTo(11, 5.5); g.closePath(); g.fill(); g.restore();
+      }
+      poly(18, 12, .18, '#0b0c0d', '#dbe2e8', 2.4);
+      pit(14, '#030304', 'rgba(18,18,20,.9)');
+      gr.fillStyle = 'rgb(255,220,20)'; gr.fillRect(0, 0, H, H);
+      const rg = gr.createRadialGradient(64, 64, 12, 64, 64, 34);
+      rg.addColorStop(0, 'rgb(255,62,235)'); rg.addColorStop(.65, 'rgb(255,80,210)'); rg.addColorStop(1, 'rgba(255,220,20,0)');
+      gr.fillStyle = rg; gr.beginPath(); gr.arc(64, 64, 34, 0, TAU); gr.fill();
+    });
+    // Cell (0,1): wood splintered bullet hole
+    clip(0, H, () => {
+      const dust = g.createRadialGradient(64, 64, 10, 64, 64, 52);
+      dust.addColorStop(0, 'rgba(138,104,68,.55)'); dust.addColorStop(1, 'rgba(110,80,48,0)');
+      g.fillStyle = dust; g.beginPath(); g.arc(64, 64, 52, 0, TAU); g.fill();
+      // raw splinter fibers along wood grain (vertical)
+      for (let i = 0; i < 18; i++) {
+        const s = i % 2 ? 1 : -1, ox = rr(-18, 18), L = rr(20, 52);
+        g.fillStyle = r() < .5 ? 'rgba(168,128,82,.9)' : 'rgba(128,90,52,.88)';
+        g.beginPath(); g.moveTo(64 + ox - 3.2, 64); g.lineTo(64 + ox * 1.15 + rr(-2, 2), 64 + s * L); g.lineTo(64 + ox + 3.2, 64); g.closePath(); g.fill();
+      }
+      crack(Math.PI / 2, 16, 44, 2.2, 'rgba(30,18,10,.88)'); crack(-Math.PI / 2, 16, 44, 2.2, 'rgba(30,18,10,.88)');
+      poly(21, 10, .28, '#2b1c10', '#b58a58', 1.4, 1.35);
+      pit(14, '#090604', 'rgba(42,26,14,.85)');
+      gr.fillStyle = 'rgb(255,240,0)'; gr.fillRect(0, 0, H, H);
+    });
+    // Cell (1,1): heavy blast / big crater
+    clip(H, H, () => {
+      const dust = g.createRadialGradient(64, 64, 18, 64, 64, 62);
+      dust.addColorStop(0, 'rgba(148,142,132,.85)'); dust.addColorStop(.58, 'rgba(122,116,108,.55)'); dust.addColorStop(1, 'rgba(100,96,90,0)');
+      g.fillStyle = dust; g.beginPath(); g.arc(64, 64, 62, 0, TAU); g.fill();
+      poly(44, 16, .26, 'rgba(110,104,96,.95)', 'rgba(182,175,165,.55)', 1.8);
+      for (let i = 0; i < 13; i++) crack(r() * TAU, rr(22, 34), rr(20, 36), rr(1.1, 2.6), 'rgba(16,14,13,.88)');
+      poly(28, 12, .25, '#201d1b'); pit(22, '#040404', 'rgba(26,22,20,.92)');
+      gr.fillStyle = 'rgb(255,248,0)'; gr.fillRect(0, 0, H, H);
+    });
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+    const tr = new THREE.CanvasTexture(cr); tr.anisotropy = 4;
+    t.userData = { atlas: 2, kind: 'hole', baseColor: 0xffffff, roughness: 1, metalness: 1, opacity: .98, rm: tr };
+    return t;
+  }
+  /** 2x2 crisp muzzle flash atlas: 4 distinct realistic blast silhouettes per shot. */
+  function muzzleFlash() {
+    const N = 512, H = 256, [c, g] = canvas(N), r = mulberry(3319), rr = (a, b) => a + r() * (b - a);
+    g.clearRect(0, 0, N, N);
+    const cell = (ox, oy, fn) => {
+      g.save(); g.beginPath(); g.rect(ox + 2, oy + 2, H - 4, H - 4); g.clip(); g.translate(ox + H / 2, oy + H / 2);
+      g.globalCompositeOperation = 'lighter'; fn(); g.restore();
+    };
+    const spike = (a, len, w, aHot = 1, col = [255, 165, 62]) => {
+      g.save(); g.rotate(a);
+      const q = g.createLinearGradient(0, 0, len, 0);
+      q.addColorStop(0, `rgba(255,252,235,${aHot})`);
+      q.addColorStop(.28, `rgba(255,212,125,${aHot * .78})`);
+      q.addColorStop(.68, `rgba(${col[0]},${col[1]},${col[2]},${aHot * .32})`);
+      q.addColorStop(1, `rgba(${col[0]},${Math.round(col[1] * .55)},10,0)`);
+      g.fillStyle = q;
+      g.beginPath(); g.moveTo(-w * .4, -w); g.quadraticCurveTo(len * .48, -w * .55, len, 0); g.quadraticCurveTo(len * .48, w * .55, -w * .4, w); g.closePath(); g.fill();
+      g.restore();
+    };
+    const core = (rad, warm = 1) => {
+      const q = g.createRadialGradient(0, 0, 0, 0, 0, rad);
+      q.addColorStop(0, 'rgba(255,255,250,1)');
+      q.addColorStop(.22, `rgba(255,238,185,${.92 * warm})`);
+      q.addColorStop(.52, `rgba(255,155,52,${.34 * warm})`);
+      q.addColorStop(1, 'rgba(255,80,10,0)');
+      g.fillStyle = q; g.fillRect(-rad, -rad, rad * 2, rad * 2);
+    };
+    const sparks = (n, rad) => {
+      for (let i = 0; i < n; i++) { const a = r() * TAU, d = rr(rad * .25, rad); g.fillStyle = `rgba(255,${Math.round(rr(185, 245))},${Math.round(rr(90, 170))},${rr(.45, .95)})`; g.beginPath(); g.ellipse(Math.cos(a) * d, Math.sin(a) * d, rr(2, 6), rr(.7, 1.8), a, 0, TAU); g.fill(); }
+    };
+    // (0,0): razor-sharp 5-petal star blast
+    cell(0, 0, () => {
+      for (let k = 0; k < 5; k++) { const a = k / 5 * TAU + rr(-.12, .12); spike(a, rr(86, 114), rr(10, 17), .95); spike(a + rr(-.14, .14), rr(60, 92), rr(6, 11), .65, [255, 130, 35]); }
+      for (let k = 0; k < 14; k++) spike(r() * TAU, rr(36, 72), rr(4, 9), .5, [255, 150, 50]);
+      core(48, 1); sparks(18, 108);
+    });
+    // (1,0): asymmetric forked jet with hot side vents
+    cell(H, 0, () => {
+      for (const a of [0, 2.1, -2.1, 1.05, -1.05]) { const main = Math.abs(a) < .2 || Math.abs(a) > 1.8; spike(a + rr(-.16, .16), main ? rr(92, 118) : rr(52, 74), main ? rr(12, 20) : rr(7, 12), main ? 1 : .62); }
+      for (let k = 0; k < 18; k++) spike(r() * TAU, rr(28, 66), rr(3, 8), .45, [255, 140, 42]);
+      core(44, 1); sparks(22, 112);
+    });
+    // (0,1): heavy shotgun ragged dragon crown
+    cell(0, H, () => {
+      for (let k = 0; k < 9; k++) { const a = k / 9 * TAU + rr(-.18, .18); spike(a, rr(76, 116), rr(11, 22), .88); }
+      for (let k = 0; k < 22; k++) spike(r() * TAU, rr(40, 90), rr(5, 12), .52, [255, 125, 30]);
+      core(62, 1); sparks(30, 118);
+    });
+    // (1,1): crisp twin side-plume compensator crown
+    cell(H, H, () => {
+      for (const s of [-1, 1]) { spike(s * .18, rr(98, 118), rr(15, 22), .92); spike(s * 1.48, rr(88, 114), rr(13, 19), .88); spike(s * 2.55, rr(44, 68), rr(7, 12), .55); }
+      for (let k = 0; k < 14; k++) spike(r() * TAU, rr(34, 72), rr(4, 9), .48, [255, 145, 45]);
+      core(46, 1); sparks(18, 108);
+    });
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    return t;
+  }
+  /** Axial muzzle flame cone: white-hot barrel root tapering to ragged amber tongues. */
+  function flashCone() {
+    const [c, g] = canvas(256, 128), r = mulberry(5527), rr = (a, b) => a + r() * (b - a);
+    g.clearRect(0, 0, 256, 128); g.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 16; i++) {
+      const y = 64 + rr(-20, 20), w = rr(5, 15), L = rr(130, 248);
+      const q = g.createLinearGradient(0, y, L, 64 + rr(-10, 10));
+      q.addColorStop(0, 'rgba(255,252,238,.92)');
+      q.addColorStop(.28, 'rgba(255,212,118,.68)');
+      q.addColorStop(.68, 'rgba(255,126,32,.28)');
+      q.addColorStop(1, 'rgba(255,60,8,0)');
+      g.fillStyle = q;
+      g.beginPath(); g.moveTo(0, y - w); g.quadraticCurveTo(L * .45, y * .6 + 64 * .4 - w * .55, L, 64 + (y - 64) * .35); g.quadraticCurveTo(L * .45, y * .6 + 64 * .4 + w * .55, 0, y + w); g.closePath(); g.fill();
+    }
+    const g2 = g.createRadialGradient(14, 64, 0, 32, 64, 58);
+    g2.addColorStop(0, 'rgba(255,255,250,1)'); g2.addColorStop(.45, 'rgba(255,220,140,.7)'); g2.addColorStop(1, 'rgba(255,110,20,0)');
+    g.fillStyle = g2; g.fillRect(0, 0, 110, 128);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
   function cookie() {
     const [c, g] = canvas(256); g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256); const q = g.createRadialGradient(128, 128, 0, 128, 128, 126);
     for (let i = 0; i <= 24; i++) { const t = i / 24, L = 1.36 * Math.exp(-t * t * 27) + 0.34 * Math.exp(-t * t * 6) + .03 * Math.exp(-((t - .58) ** 2) * 220), e = 1 - sstep(.72, 1, t), v = Math.round(255 * Math.pow(clamp(L / 1.5 * e), 1 / 2.2)); q.addColorStop(t, `rgb(${v},${Math.round(v * .985)},${Math.round(v * (.94 - t * .05))})`); } g.fillStyle = q; g.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 26; i++) { g.fillStyle = `rgba(0,0,0,${rng() * .14})`; g.beginPath(); g.arc(128 + (rng() - .5) * 190, 128 + (rng() - .5) * 190, 4 + rng() * 18, 0, TAU); g.fill(); }
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   }
-  return { defs, glass, facade, windows, marking, noise, signs, graffiti, splat, hole, cookie, canvas };
+  return { defs, glass, facade, windows, marking, noise, signs, graffiti, splat, hole, muzzleFlash, flashCone, cookie, canvas };
 })();
 
 

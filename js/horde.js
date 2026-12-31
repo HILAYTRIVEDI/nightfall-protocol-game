@@ -8,6 +8,7 @@ import { FlowField } from './nav.js';
 import { Physics } from './physics.js';
 import { Rig, armIK } from './rig.js';
 import { SAFE, inSafe } from './world.js';
+import { dressZombie, zombieGeo } from './camp/zombie-body.js';
 
 /* ============================================================================
    13. HORDE — archetypes, perception, steering, procedural animation, director
@@ -28,10 +29,10 @@ const RAGS = [0x5b6470, 0x6a5a48, 0x4d5a4a, 0x8a7e70, 0x6a3f3a, 0x958d78, 0x3f4f
    and duty numbers, so the trunk (pose) and the feet (legs) cannot drift apart. s = [base, per m/s, max] stride in metres,
    v = walk→run speeds, d = duty, fr = share of the stance ahead of the hip, heel / lift / land = push-off, clearance, strike. */
 const GAIT = {
-  shambler: { s: [TAU / 4.2, 0, 2], v: [.8, 2.6], d: [.6, .52], fr: .47, heel: [.5, .75], lift: [.05, .08], land: [.1, .16], w: [.1, .1], kick: 0 },   // 4.2 also drives the limp speed pulse in finish()
-  runner:   { s: [.72, .43, 3], v: [1.2, 4.4], d: [.6, .26], fr: .4, heel: [.6, .95], lift: [.07, .27], land: [.12, .02], w: [.095, .06], kick: .55 },
-  brute:    { s: [.84, .5, 4], v: [1.4, 7], d: [.61, .32], fr: .46, heel: [.42, .8], lift: [.09, .2], land: [.16, .05], w: [.19, .16], kick: .2 },
-  stalker:  { s: [.95, .4, 3.5], v: [1.8, 5.5], d: [.58, .27], fr: .4, heel: [.6, .95], lift: [.1, .36], land: [-.12, -.1], w: [.1, .07], kick: .45 },
+  shambler: { s: [TAU / 4.2, 0, 2], v: [.8, 2.6], d: [.6, .52], fr: .47, heel: [.45, .7], lift: [.045, .075], land: [.08, .14], w: [.115, .115], kick: 0 },   // 4.2 also drives the limp speed pulse in finish()
+  runner:   { s: [.72, .43, 3], v: [1.2, 4.4], d: [.6, .26], fr: .4, heel: [.62, 1.0], lift: [.085, .31], land: [.12, .02], w: [.105, .07], kick: .65 },
+  brute:    { s: [.84, .5, 4], v: [1.4, 7], d: [.61, .32], fr: .46, heel: [.4, .78], lift: [.085, .18], land: [.2, .06], w: [.21, .18], kick: .18 },
+  stalker:  { s: [.95, .4, 3.5], v: [1.8, 5.5], d: [.58, .27], fr: .4, heel: [.6, .95], lift: [.11, .34], land: [-.14, -.12], w: [.12, .08], kick: .5 },
   player:   { s: [2.7, 0, 4], v: [1.4, 5.6], d: [.45, .28], fr: .42, heel: [.6, 1], lift: [.09, .29], land: [.2, .04], w: [.095, .06], kick: .55 },
 };
 const frac = (x) => x - Math.floor(x);
@@ -59,7 +60,7 @@ function legs(o, dt, P) {
     const v = K.v, hy = o.yaw + P.hy, c = Math.cos(hy), s = Math.sin(hy), slow = v < .12, ux = slow ? -s : K.vx / v, uz = slow ? -c : K.vz / v, dF = slow ? 1 : -s * ux - c * uz, side = Math.sqrt(Math.max(0, 1 - dF * dF)), wd = (G.w + side * .05) * S * P.wide, T = G.duty * G.stride, low = o.pos.y < .06;
     const ground = (x, z) => { const y = Physics.support(x, z, .05, o.pos.y, .3); return y < .06 ? (low || y > o.pos.y - .3 ? groundH(x, z) * .7 : o.pos.y) : o.pos.y - y > .3 ? o.pos.y : y; };
     for (let i = 0; i < 2; i++) {
-      const F = o.feet[i], E = o.feet[1 - i], sd = i ? 1 : -1, toe = hy - sd * .13, fx = -Math.sin(toe), fz = -Math.cos(toe), ph = frac(o.gait / TAU + (i ? G.off : 0)), dy = i ? G.d2 : G.duty, st = sd * -.045 * S * (P.move ? 0 : 1), hx = o.pos.x + c * sd * wd + fx * (b + st), hz = o.pos.z - s * sd * wd + fz * (b + st);
+      const F = o.feet[i], E = o.feet[1 - i], sd = i ? 1 : -1, toe = hy - sd * (.13 + (i && G.drag ? G.drag * .24 : 0)), fx = -Math.sin(toe), fz = -Math.cos(toe), ph = frac(o.gait / TAU + (i ? G.off : 0)), dy = i ? G.d2 : G.duty, st = sd * -.045 * S * (P.move ? 0 : 1), hx = o.pos.x + c * sd * wd + fx * (b + st), hz = o.pos.z - s * sd * wd + fz * (b + st);
       if (!F.on) { F.on = true; F.p.set(hx, 0, hz); const w = o.fw && o.fw[i]; if (w && Math.hypot(w.x - hx, w.z - hz) < .55 * S) F.p.set(w.x + fx * b, 0, w.z + fz * b); F.a.copy(F.p); F.u = 1; F.yaw = toe; F.pitch = F.lift = F.lp = 0; F.g = ground(hx, hz); F.q = ph; F.over = false; }
       let dq = frac(ph - F.q); if (dq > .5) dq = 0; const wrap = dq > 0 && ph < F.q, q0 = F.q; F.q = ph; const off = dF > 0 ? -G.heel * dF : -.3 * dF;
       if (F.u >= 1) {
@@ -70,8 +71,9 @@ function legs(o, dt, P) {
       if (F.u < 1) {
         if (P.move) F.u = wrap ? 1 : Math.min(.999, F.u + (1 - F.u) * dq / Math.max(.02, 1 - q0)); else F.u = Math.min(1, F.u + dt * 3.1);
         let tx = hx, tz = hz, ty = toe; if (P.move) { const rem = Math.min(.9, (wrap ? 0 : 1 - ph) * G.stride / Math.max(v, .35)), fr = G.fr * T; tx += K.vx * rem + ux * fr; tz += K.vz * rem + uz * fr; } ty += clamp(K.w * .12, -.3, .3);
-        const u = F.u, r = Math.pow(u, P.move ? 1 - .24 * G.run : 1), e = r * r * (3 - 2 * r), w = Math.sin(PI * Math.pow(u, P.move ? .82 : 1)), gy = ground(tx, tz); F.p.set(lerp(F.a.x, tx, e), 0, lerp(F.a.z, tz, e)); F.yaw = F.ay + angDiff(F.ay, ty) * e; F.g = lerp(F.ag, gy, sstep(0, .7, u)); F.lp = P.move ? (dF > 0 ? G.land * dF : .3 * dF) : 0;
-        const drag = i ? G.drag || 0 : 0; F.lift = w * (P.move ? lerp(G.lift, .012, drag) : .055) * S; F.pitch = lerp(F.ap, F.lp, sstep(.2, .95, u)) - (P.move ? (G.kick * Math.max(0, dF) + drag * .45) * Math.sin(PI * clamp(u / .7)) : .22 * w);
+        const u = F.u, r = Math.pow(u, P.move ? 1 - .24 * G.run : 1), e = r * r * (3 - 2 * r), w = Math.sin(PI * Math.pow(u, P.move ? .82 : 1)), gy = ground(tx, tz);
+        const drag = i ? G.drag || 0 : 0, lat = P.move && drag > 0 ? sd * drag * .095 * S * w : 0; F.p.set(lerp(F.a.x, tx, e) + c * lat, 0, lerp(F.a.z, tz, e) - s * lat); F.yaw = F.ay + angDiff(F.ay, ty) * e - (P.move && drag > 0 ? sd * drag * .26 * w : 0); F.g = lerp(F.ag, gy, sstep(0, .7, u)); F.lp = P.move ? (dF > 0 ? G.land * dF : .3 * dF) : 0;
+        F.lift = w * (P.move ? lerp(G.lift, .005, drag) : .055) * S; F.pitch = lerp(F.ap, F.lp, sstep(.2, .95, u)) - (P.move ? (G.kick * Math.max(0, dF) + drag * .62) * Math.sin(PI * clamp(u / .7)) : .22 * w);
         if (u >= 1) { F.lift = 0; F.g = gy; F.hit = 1; F.pitch = F.lp; o.dv = (o.dv || 0) - P.imp * (P.move ? Math.min(1.6, .35 + v * .3) : .35); }
       }
     }
@@ -261,40 +263,141 @@ class Zombie {
     // st: +1 over the left foot, -1 over the right; fw: +1 left leg forward. dp is the sprung sink after each footfall
     this.dv = ((this.dv || 0) - dt * 210 * (this.dp || 0)) / (1 + 17 * dt + 210 * dt * dt); this.dp = clamp((this.dp || 0) + this.dv * dt, -.1, .04); const hp = R.hips.position, leg = () => { for (const [t, h, a] of [[R.thL, R.shL, .12], [R.thR, R.shR, .3]]) { t.rotation.set(a, 0, 0); h.rotation.set(-a * 1.8, 0, 0); } }; leg();
     const lean = this.dead ? 0 : sr('lean', clamp(K.af * .022, -.14, .16), 1.6, .55), bank = sr('bank', clamp(K.w * Math.min(K.v, 5) * .022 - K.as * .01, -.16, .16), 1.5, .6);
+    let cuL = .35 + .22 * Math.sin(tm * 1.9), cuR = .35 + .22 * Math.sin(tm * 1.9 + 1.1), hxL = .12 + ag * .35, hzL = .12, hxR = .12 + ag * .35, hzR = -.12;
     if (ty === 'shambler') {
-      const L = this.limp, hitch = Math.max(0, -st) * L; hp.set(-st * (.042 + .018 * L), D.hip - .01 + up * .012 + this.dp - hitch * .02, 0); R.hips.rotation.set(0, -fw * .1, -st * .05 - hitch * .05); const cy = sr('cy', fw * .2, 1.3, .45), cz = sr('cz', st * .09 + hitch * .1, 1.2, .5);
-      R.torso.rotation.set(-.18 - ag * .12 + Math.sin(tm * 1.1) * .03 - lean + sr('cx', -hitch * .1, 1.4, .4), cy, this.lean + Math.sin(tm * .8) * .05 + cz + bank); R.head.rotation.set(.12 + Math.sin(tm * 1.7) * .07 + lean * .6, Math.sin(tm * .6) * .22 - cy * .6 + clamp(K.w * .06, -.25, .25), this.lean * 1.8 + Math.sin(tm * 1.1) * .09 - cz * .55); const r = ag * 1.25;
-      R.uaL.rotation.set(.12 + r * this.arm + sr('aL', -fw * .2 - this.dp * 1.5, 1.05, .28) + Math.sin(tm * 2.3) * .06, 0, -.1 - r * .05 + sr('zL', -Math.max(0, -cz) * .6, 1.2, .3)); R.faL.rotation.set(.35 + r * .35 + sr('fL', Math.max(0, -fw) * .22, .95, .3), 0, 0); R.uaR.rotation.set(.12 + r * this.arm2 + sr('aR', fw * .15 - this.dp * 1.5, 1.2, .24) + Math.sin(tm * 1.9 + 2) * .06, 0, .1 + r * .05 + sr('zR', Math.max(0, cz) * .6, 1.1, .3)); R.faR.rotation.set(.3 + r * .3 + sr('fR', Math.max(0, fw) * .2, 1.05, .26), 0, 0);
+      // broken gait: drags right leg with heavy hitch onto left, lurching hip/shoulder sway, lolling head, uneven dead/reaching arms
+      const L = this.limp, hitch = Math.max(0, -st) * L, sgn = this.side >= 0 ? 1 : -1;
+      hp.set(-st * (.062 + .030 * L), D.hip - .015 + up * .014 + this.dp * 1.2 - hitch * .036, 0);
+      R.hips.rotation.set(-hitch * .05, -fw * .18 - hitch * .1, -st * .07 - hitch * .095);
+      const cy = sr('cy', fw * .3 + hitch * .14, 1.25, .4), cz = sr('cz', st * (.14 + .065 * L) + hitch * .14, 1.12, .42), cx = sr('cx', -hitch * .12, 1.35, .36);
+      R.torso.rotation.set(-.22 - ag * .12 + Math.sin(tm * 1.05) * .04 - lean + cx, cy, this.lean * 1.25 + Math.sin(tm * .75) * .065 + cz + bank);
+      // heavy lolling head lagging behind the lurching shoulders
+      const hY = sr('hly', -cy * .85 + Math.sin(tm * .55) * .32 + clamp(K.w * .07, -.28, .28), .95, .26);
+      const hZ = sr('hlz', -cz * 1.12 + Math.sin(tm * 1.1) * .16, .9, .24);
+      const hX = sr('hlx', .14 + ag * .08 + hitch * .12 + Math.sin(tm * 1.55) * .09 + lean * .65, 1.05, .3);
+      R.head.rotation.set(hX, hY, this.lean * 2.1 + hZ);
+      const r = ag * 1.22, reachL = sgn > 0 ? 1 : .42, reachR = sgn > 0 ? .38 : 1;
+      const swayL = sr('aL', -fw * .28 - this.dp * 2.1 - hitch * .18, .92, .24), swayR = sr('aR', fw * .22 - this.dp * 1.9 + hitch * .14, 1.08, .22);
+      R.uaL.rotation.set(.18 + r * this.arm * reachL + (sgn < 0 ? .02 : .26) + swayL + Math.sin(tm * 2.1) * .07, 0, -.12 - r * (sgn > 0 ? .12 : .03) + sr('zL', -Math.max(0, -cz) * .95, 1.05, .26));
+      R.faL.rotation.set(clamp((sgn > 0 ? .48 : .32) + r * (sgn > 0 ? .42 : .28) + sr('fL', Math.max(0, -fw) * .32 + hitch * .2, .9, .26), .16, 1.7), 0, 0);
+      R.uaR.rotation.set(.14 + r * this.arm2 * reachR + (sgn > 0 ? .02 : .28) + swayR + Math.sin(tm * 1.8 + 2.2) * .07, 0, .12 + r * (sgn < 0 ? .12 : .03) + sr('zR', Math.max(0, cz) * .95, .98, .24));
+      R.faR.rotation.set(clamp((sgn < 0 ? .46 : .3) + r * (sgn < 0 ? .42 : .26) + sr('fR', Math.max(0, fw) * .3 + hitch * .18, .95, .25), .16, 1.7), 0, 0);
+      hxL = sgn > 0 ? .38 : -.3; hzL = sgn > 0 ? .14 : .26; hxR = sgn < 0 ? .38 : -.32; hzR = sgn < 0 ? -.14 : -.26;
+      cuL = sgn > 0 ? .24 : .52; cuR = sgn < 0 ? .24 : .52;
     } else if (ty === 'runner') {
-      hp.set(-st * lerp(.03, .012, run), D.hip - .035 + run * .03 + up * lerp(.012, -.032, run) + this.dp, 0); R.hips.rotation.set(-.12 * run, -fw * lerp(.1, .22, run), -st * .05); const cy = sr('cy', fw * lerp(.18, .42, run), 3.4, .5), cz = sr('cz', st * .06, 3, .5), tw = Math.sin(tm * 13) * Math.max(0, Math.sin(tm * 1.7)) * .06, sw = lerp(.25, 1.1, run);
-      R.torso.rotation.set(-.42 - run * .42 - lean, cy + tw, Math.sin(tm * 2.1) * .06 + tw + cz + bank); R.head.rotation.set(.45 + run * .32 + tw + lean * .7, Math.sin(tm * 3.1) * .18 + tw * 3 - cy * .55 + clamp(K.w * .05, -.3, .3), Math.sin(tm * 2.3) * .16 + tw * 2 - cz * .5 - bank * .5); const a = sr('aL', -fw * sw, 3.2, .42), b = sr('aR', fw * sw * .92, 3.0, .4);
-      R.uaL.rotation.set(a + .35 + ag * .35, 0, -.28 - run * .2); R.faL.rotation.set(1.1 + sr('fL', -a * .35, 2.6, .4), 0, 0); R.uaR.rotation.set(b + .35 + ag * .35, 0, .28 + run * .2); R.faR.rotation.set(1.1 + sr('fR', -b * .35, 2.5, .4), 0, 0);
+      // hunched feral sprinter: head thrust forward, aggressive torso drive, wide pumping/flailing arms
+      const flail = Math.sin(tm * 9.5) * .12 * run + Math.sin(tm * 13.7 + 1.3) * .07 * ag;
+      hp.set(-st * lerp(.034, .022, run), D.hip - .042 + run * .028 + up * lerp(.014, -.042, run) + this.dp * 1.25, 0);
+      R.hips.rotation.set(-.15 * run, -fw * lerp(.12, .26, run), -st * .065);
+      const cy = sr('cy', fw * lerp(.24, .54, run), 3.8, .44), cz = sr('cz', st * .085, 3.2, .46), tw = Math.sin(tm * 14) * Math.max(0, Math.sin(tm * 1.9)) * .08, sw = lerp(.36, 1.38, run);
+      R.torso.rotation.set(-.48 - run * .42 - Math.abs(fw) * .06 * run - lean, cy + tw, Math.sin(tm * 2.4) * .075 + tw + cz + bank);
+      R.head.rotation.set(.5 + run * .36 + tw * 1.2 + lean * .7, Math.sin(tm * 3.8) * .2 + tw * 3.2 - cy * .58 + clamp(K.w * .06, -.32, .32), Math.sin(tm * 2.7) * .18 + tw * 2.2 - cz * .55 - bank * .5);
+      const a = sr('aL', -fw * sw + flail, 3.5, .36), b = sr('aR', fw * sw * .94 - flail * 1.2, 3.2, .34);
+      R.uaL.rotation.set(a + .42 + ag * .38, 0, -.24 - run * .18 - Math.abs(a) * .08);
+      R.faL.rotation.set(clamp(1.22 + sr('fL', -a * .48 + Math.max(0, a) * .2, 2.9, .34), .35, 2.0), 0, 0);
+      R.uaR.rotation.set(b + .42 + ag * .38, 0, .24 + run * .18 + Math.abs(b) * .08);
+      R.faR.rotation.set(clamp(1.2 + sr('fR', -b * .46 + Math.max(0, b) * .2, 2.7, .33), .35, 2.0), 0, 0);
+      hxL = .22; hxR = .22; hzL = .22; hzR = -.22; cuL = .12; cuR = .14;
     } else if (ty === 'brute') {
-      hp.set(-st * lerp(.085, .04, run), D.hip - .05 + up * lerp(.016, -.03, run) + this.dp * 1.3, 0); R.hips.rotation.set(0, -fw * .13, -st * .07); const cy = sr('cy', fw * .26, 1.25, .5), cz = sr('cz', st * .12, 1.15, .5);
-      R.torso.rotation.set(-.26 + Math.sin(tm * 1.4) * .025 - lean + sr('cx', this.dp * 1.2, 1.6, .35), cy, cz + bank); R.head.rotation.set(.3 + lean * .6, Math.sin(tm * .7) * .15 - cy * .6 + clamp(K.w * .08, -.2, .2), -cz * .6); const a = sr('aL', -fw * .42 - this.dp * .8, 1.1, .32), b = sr('aR', fw * .42 - this.dp * .8, 1.0, .3);
-      R.uaL.rotation.set(.18 + a + ag * .15, 0, -.3 + sr('zL', -Math.max(0, st) * .06, 1.1, .3)); R.faL.rotation.set(.5 + sr('fL', a * .35, .95, .3), 0, .1); R.uaR.rotation.set(.18 + b + ag * .15, 0, .3 + sr('zR', Math.max(0, -st) * .06, 1.1, .3)); R.faR.rotation.set(.5 + sr('fR', b * .35, .9, .3), 0, -.1);
+      // massive hulking juggernaut: deep weight shift, heavy impact sink, broad rolling shoulders, wide swinging fists
+      hp.set(-st * lerp(.115, .055, run), D.hip - .058 + up * lerp(.018, -.036, run) + this.dp * 1.75, 0);
+      R.hips.rotation.set(-.03, -fw * .18, -st * .1);
+      const cy = sr('cy', fw * .34, 1.05, .42), cz = sr('cz', st * .18, 1.0, .44);
+      R.torso.rotation.set(-.27 + Math.sin(tm * 1.35) * .03 - lean + sr('cx', this.dp * 1.5 + Math.abs(st) * .035, 1.3, .3), cy, cz + bank);
+      R.head.rotation.set(.34 + lean * .65, Math.sin(tm * .65) * .16 - cy * .68 + clamp(K.w * .08, -.22, .22), -cz * .74);
+      const a = sr('aL', -fw * .54 - this.dp * 1.15, .98, .28), b = sr('aR', fw * .54 - this.dp * 1.15, .92, .26);
+      R.uaL.rotation.set(.2 + a + ag * .18, 0, -.38 - Math.max(0, -st) * .1 + sr('zL', -Math.max(0, st) * .12, 1.0, .28));
+      R.faL.rotation.set(clamp(.62 + sr('fL', a * .38 + Math.abs(this.dp) * 2.2, .9, .28), .2, 1.6), 0, .14);
+      R.uaR.rotation.set(.2 + b + ag * .18, 0, .38 + Math.max(0, st) * .1 + sr('zR', Math.max(0, -st) * .12, .95, .26));
+      R.faR.rotation.set(clamp(.62 + sr('fR', b * .38 + Math.abs(this.dp) * 2.2, .85, .28), .2, 1.6), 0, -.14);
+      hxL = .08; hxR = .08; hzL = -.16; hzR = .16; cuL = .74; cuR = .74;
       if ((this.feet[0].hit || this.feet[1].hit) && this.spd > .4) { const d = this.pos.distanceTo(H.G.cam.position); if (d < 34) { H.G.audio.brute(this.pos); H.G.shake(.13 * clamp(1 - d / 13)); } }
     } else {
-      hp.set(-st * lerp(.035, .012, run), D.hip - lerp(.23, .235, run) + up * lerp(.012, -.03, run) + this.dp, 0); R.hips.rotation.set(-.1, -fw * lerp(.1, .18, run), -st * .05); const cy = sr('cy', fw * lerp(.18, .3, run), 2.6, .5), cz = sr('cz', st * .06, 2.4, .5), tw = Math.sin(tm * 21) * (Math.sin(tm * 1.3) > .86 ? .22 : 0);
-      R.torso.rotation.set(-.55 - run * .35 - lean, cy, Math.sin(tm * 1.1) * .05 + cz + bank); R.head.rotation.set(.55 + run * .3 + lean * .7, Math.sin(tm * .9) * .12 + tw - cy * .7 + clamp(K.w * .05, -.3, .3), tw * 1.6 + Math.sin(tm * .7) * .14 - cz * .6 - bank * .5); const a = sr('aL', -fw * .7, 2, .36), b = sr('aR', fw * .7, 1.9, .34);
-      R.uaL.rotation.set(.55 + a, 0, -.35); R.faL.rotation.set(.95 + Math.sin(tm * 2.4) * .12 + sr('fL', -a * .3, 1.7, .35), 0, .2); R.uaR.rotation.set(.55 + b, 0, .35); R.faR.rotation.set(.95 + Math.sin(tm * 2.1) * .12 + sr('fR', -b * .3, 1.6, .35), 0, -.2); jaw += .12;
+      // low crouched mantis predator: sinuous low prowl, cocked claws, crisp micro-twitch bursts
+      const twGate = Math.sin(tm * 1.35 + this.wob * 3) > .78 ? 1 : 0, tw = Math.sin(tm * 29) * twGate * .24, twA = Math.sin(tm * 37 + 1.2) * twGate * .16;
+      hp.set(-st * lerp(.052, .022, run), D.hip - lerp(.252, .248, run) + up * lerp(.012, -.032, run) + this.dp, 0);
+      R.hips.rotation.set(-.15, -fw * lerp(.12, .22, run), -st * .07);
+      const cy = sr('cy', fw * lerp(.22, .34, run), 2.5, .48), cz = sr('cz', st * .085, 2.3, .48);
+      R.torso.rotation.set(-.6 - run * .32 - lean, cy + tw * .25, Math.sin(tm * 1.05) * .055 + cz + bank);
+      R.head.rotation.set(.58 + run * .28 + lean * .7, Math.sin(tm * .8) * .12 + tw - cy * .72 + clamp(K.w * .05, -.3, .3), tw * 1.8 + Math.sin(tm * .65) * .12 - cz * .65 - bank * .5);
+      const a = sr('aL', -fw * .76, 2.1, .34), b = sr('aR', fw * .76, 1.95, .32);
+      R.uaL.rotation.set(.68 + a + twA * .4, 0, -.46 - Math.abs(twA) * .3);
+      R.faL.rotation.set(clamp(1.18 + Math.sin(tm * 2.4) * .12 + twA + sr('fL', -a * .34, 1.8, .32), .3, 2.1), 0, .24);
+      R.uaR.rotation.set(.68 + b - twA * .4, 0, .46 + Math.abs(twA) * .3);
+      R.faR.rotation.set(clamp(1.18 + Math.sin(tm * 2.1) * .12 - twA + sr('fR', -b * .34, 1.7, .32), .3, 2.1), 0, -.24);
+      hxL = .4; hxR = .4; hzL = .18; hzR = -.18; cuL = .55 + twGate * .22; cuR = .55 - twGate * .18; jaw += .14 + twGate * .16;
     }
     this.feet[0].hit = this.feet[1].hit = 0; if (this.dead) hp.x = this.hx0 = damp(this.hx0 || 0, 0, 8, dt); else this.hx0 = hp.x;
     if (this.wake && this.state === 'idle') { R.head.rotation.x = -.5; R.torso.rotation.x -= .12; R.uaL.rotation.x *= .3; R.uaR.rotation.x *= .3; }
-    if (this.state === 'attack') { const w = T.wind, a = this.t < w ? sstep(0, w, this.t) : 1 - sstep(w, w + .16, this.t), z = this.t < w ? 0 : Math.sin(clamp((this.t - w) / .4) * PI); if (ty === 'brute') { R.uaL.rotation.x = lerp(R.uaL.rotation.x, 2.9, a) * (1 - z) + z * .8; R.uaR.rotation.x = lerp(R.uaR.rotation.x, 2.9, a) * (1 - z) + z * .8; R.torso.rotation.x += a * .4 - z * .6; } else { const q = this.i % 2 ? R.uaL : R.uaR, o = this.i % 2 ? R.uaR : R.uaL; q.rotation.x = lerp(q.rotation.x, 2.4, a) * (1 - z) + z * .9; q.rotation.z *= 1 - z; o.rotation.x = lerp(o.rotation.x, 1.5, Math.max(a, z)); R.torso.rotation.x -= z * .35 - a * .15; R.torso.rotation.y += (this.i % 2 ? -1 : 1) * (a * .5 - z * .7); } jaw = .75; }
-    if (this.state === 'charge') { const q = clamp(this.t / .5), roar = this.t < .7; if (roar) { R.uaL.rotation.set(.3, 0, lerp(-.3, -1.3, q)); R.uaR.rotation.set(.3, 0, lerp(.3, 1.3, q)); R.torso.rotation.x = lerp(-.26, .3, q); R.head.rotation.x = .5; } else { R.uaL.rotation.x = R.uaR.rotation.x = 1.5; R.torso.rotation.x = -.75; } jaw = 1; }
+    if (this.state === 'attack') {
+      // 3-phase attack: clear coiled anticipation -> violent lunge/swipe -> eased recovery
+      const w = T.wind, uW = clamp(this.t / w), a = this.t < w ? sstep(0, w * .92, this.t) : 1 - sstep(w, w + .12, this.t);
+      const sw = this.t < w ? 0 : sstep(0, 1, clamp((this.t - w) / .11));
+      const rec = this.t < w ? 0 : 1 - sstep(w + .11, w + .4, this.t), z = sw * rec, lunge = this.t < w ? 0 : Math.sin(clamp((this.t - w) / .38) * PI);
+      const sd = this.i % 2 ? -1 : 1; // -1 strikes with left arm, +1 with right arm
+      if (ty === 'brute') {
+        const hold = uW < 1 ? sstep(0, .82, uW) : a;
+        R.uaL.rotation.set(lerp(R.uaL.rotation.x, 2.92, hold) * (1 - z) + z * .65, 0, lerp(R.uaL.rotation.z, -.45, hold) * (1 - z) - z * .08);
+        R.uaR.rotation.set(lerp(R.uaR.rotation.x, 2.92, hold) * (1 - z) + z * .65, 0, lerp(R.uaR.rotation.z, .45, hold) * (1 - z) + z * .08);
+        R.faL.rotation.x = lerp(R.faL.rotation.x, .55, hold) * (1 - z) + z * .3;
+        R.faR.rotation.x = lerp(R.faR.rotation.x, .55, hold) * (1 - z) + z * .3;
+        R.torso.rotation.x += hold * .42 - z * .62;
+        hp.y -= lunge * .018;
+      } else if (ty === 'stalker') {
+        R.uaL.rotation.set(lerp(R.uaL.rotation.x, 1.95, a) * (1 - z) + z * 1.25, 0, lerp(R.uaL.rotation.z, -.85, a) * (1 - z) + z * .32);
+        R.uaR.rotation.set(lerp(R.uaR.rotation.x, 1.95, a) * (1 - z) + z * 1.25, 0, lerp(R.uaR.rotation.z, .85, a) * (1 - z) - z * .32);
+        R.faL.rotation.x = lerp(R.faL.rotation.x, 1.45, a) * (1 - z) + z * .32;
+        R.faR.rotation.x = lerp(R.faR.rotation.x, 1.45, a) * (1 - z) + z * .32;
+        R.torso.rotation.x += -a * .16 - z * .34;
+        hp.y -= a * .035 + lunge * .02;
+      } else {
+        const q = sd < 0 ? R.uaL : R.uaR, o = sd < 0 ? R.uaR : R.uaL, qf = sd < 0 ? R.faL : R.faR, of = sd < 0 ? R.faR : R.faL;
+        const wX = ty === 'runner' ? 2.15 : 2.38, sX = ty === 'runner' ? 1.2 : 1.05;
+        q.rotation.set(lerp(q.rotation.x, wX, a) * (1 - z) + z * sX, 0, lerp(q.rotation.z, sd * .55, a) * (1 - z) - z * sd * .45);
+        qf.rotation.x = lerp(qf.rotation.x, 1.15, a) * (1 - z) + z * .28;
+        o.rotation.x = lerp(o.rotation.x, ty === 'runner' ? .8 : 1.35, Math.max(a * .7, z));
+        o.rotation.z += -sd * (a * .28 + z * .2);
+        of.rotation.x = lerp(of.rotation.x, .85, a);
+        R.torso.rotation.x += (ty === 'runner' ? -a * .08 : a * .22) - z * .38;
+        R.torso.rotation.y += -sd * (a * .58 - z * .95);
+        R.head.rotation.x += (ty === 'runner' ? .12 : -.08) * a + z * .16;
+        hp.y -= (ty === 'runner' ? .03 : .016) * a + lunge * .02;
+      }
+      cuL = cuR = .14; jaw = .82 + z * .18;
+    }
+    if (this.state === 'charge') { const q = clamp(this.t / .5), roar = this.t < .7; if (roar) { R.uaL.rotation.set(.35, 0, lerp(-.35, -1.4, q)); R.uaR.rotation.set(.35, 0, lerp(.35, 1.4, q)); R.torso.rotation.x = lerp(-.26, .34, q); R.head.rotation.x = .56; } else { const pump = Math.sin(this.gait * 2) * .25; R.uaL.rotation.x = 1.48 + pump; R.uaR.rotation.x = 1.48 - pump; R.torso.rotation.x = -.78; } jaw = 1; }
     if (this.state === 'climb') { const k = Math.sin(this.climbT * PI); R.uaL.rotation.x = R.uaR.rotation.x = lerp(1.2, 2.7, 1 - this.climbT); R.thL.rotation.x = 1.3 * k; R.shL.rotation.x = -1.7 * k; R.thR.rotation.x = -.3 * k; R.torso.rotation.x -= .3 * k; }
     if (this.stun > 0) { R.torso.rotation.x -= .5; R.uaL.rotation.set(2.2, .3, .5); R.uaR.rotation.set(2.2, -.3, -.5); R.faL.rotation.x = R.faR.rotation.x = 1.5; R.head.rotation.x = -.5; }
-    if (this.stagger > 0 || this.flinch > 0) { const f = Math.max(clamp(this.stagger * 2), this.flinch * .5); R.torso.rotation.x += .5 * f; R.head.rotation.x += .4 * f; R.torso.rotation.y += this.side * .4 * f; R.uaL.rotation.z -= .5 * f; R.uaR.rotation.z += .5 * f; }
+    if (this.stagger > 0 || this.flinch > 0) {
+      // directional flinch whip + two-beat heavy stagger stumble (knockback -> forward catch)
+      const fl = clamp(this.flinch), dirS = Math.sign(this.hitR.z || this.side) || 1, brK = ty === 'brute' ? .75 : 1;
+      const sg = clamp(this.stagger / (ty === 'brute' ? .7 : .5)), beat = sg > 0 ? Math.sin(sg * PI) : 0, rec = sg > 0 ? Math.sin(sg * PI * 2) : 0;
+      const f = Math.max(clamp(this.stagger * 2), fl * .5);
+      R.torso.rotation.x += (.5 * f - Math.max(0, -rec) * .12 * sg * brK);
+      R.torso.rotation.y += dirS * (.46 * f + .18 * fl * brK);
+      R.torso.rotation.z += dirS * (.14 * f * brK);
+      R.head.rotation.x += .4 * f;
+      R.head.rotation.y += -dirS * .26 * fl * brK;
+      R.head.rotation.z += dirS * .22 * f * brK;
+      R.uaL.rotation.x += (.32 * beat + .22 * fl) * brK;
+      R.uaR.rotation.x += (.2 * beat + .14 * fl) * brK;
+      R.uaL.rotation.z -= (.68 * beat + .5 * fl) * brK;
+      R.uaR.rotation.z += (.54 * beat + .38 * fl) * brK;
+      R.faL.rotation.x = clamp(R.faL.rotation.x + .45 * f, .15, 1.9);
+      R.faR.rotation.x = clamp(R.faR.rotation.x + .35 * f, .15, 1.9);
+      hp.y -= (beat * .02 + fl * .01) * brK;
+      hp.x += dirS * beat * .022 * brK;
+      jaw = Math.max(jaw, .45 + .4 * f);
+    }
     // sprung reaction: the trunk whips away from the blow, the head lags behind it
-    { const Q = this.hitR, V = this.hitV; for (const k of ['x', 'y', 'z']) { V[k] += (-Q[k] * 105 - V[k] * 11) * dt; Q[k] = clamp(Q[k] + V[k] * dt, -.9, .9); } if (!this.dead) { R.torso.rotation.x += Q.x; R.torso.rotation.z += Q.z; R.torso.rotation.y += Q.y; R.head.rotation.x -= V.x * .05; R.head.rotation.z -= V.z * .05; R.uaL.rotation.x -= V.x * .06; R.uaR.rotation.x -= V.x * .06; R.uaL.rotation.z -= Math.abs(Q.z) * .5; R.uaR.rotation.z += Math.abs(Q.z) * .5; } }
+    { const Q = this.hitR, V = this.hitV; for (const k of ['x', 'y', 'z']) { V[k] += (-Q[k] * 105 - V[k] * 11) * dt; Q[k] = clamp(Q[k] + V[k] * dt, -.9, .9); } if (!this.dead) { R.torso.rotation.x += Q.x; R.torso.rotation.z += Q.z; R.torso.rotation.y += Q.y; R.head.rotation.x -= V.x * .05; R.head.rotation.z -= V.z * .05; R.head.rotation.y -= V.y * .035; R.uaL.rotation.x -= V.x * .06; R.uaR.rotation.x -= V.x * .06; R.uaL.rotation.z -= Math.abs(Q.z) * .52; R.uaR.rotation.z += Math.abs(Q.z) * .52; } }
     if (!this.dead) { R.torso.rotation.x -= ty === 'shambler' ? this.hunch : this.hunch * .5; R.head.rotation.z += this.neck; R.head.rotation.x += this.hunch * .5; if (Math.sin(tm * 2.3 + this.wob * 9) > .93) { const q = Math.sin(tm * 38) * .16; R.head.rotation.y += q; R.head.rotation.z += q * .7; } }
     if (this.dead) { const k = clamp(this.t / .62), e = k * k * (2.2 - 1.2 * k), F = this.fl, l = clamp(this.t * 5); const buckle = Math.sin(clamp(this.t / .45) * PI * .5); R.hips.rotation.set(this.fall * e * 1.5, this.twist * e, F[0] * .16 * e); R.hips.position.y = lerp(D.hip, .15 * D.g + .02, clamp(e * 1.02)) + Math.max(0, Math.sin(clamp((this.t - .6) / .24) * PI)) * .035; R.torso.rotation.set(F[1] * .22 * l, F[2] * .3 * l, F[3] * .2 * l); R.head.rotation.set(F[4] * .5 * l, F[5] * .8 * l, 0); R.uaL.rotation.set(this.fall > 0 ? .4 + F[6] * .7 : 1.8 + F[6] * .7, 0, -.5 - Math.abs(F[1]) * .8 * l); R.uaR.rotation.set(this.fall > 0 ? .3 + F[7] * .7 : 2 + F[7] * .6, 0, .5 + Math.abs(F[2]) * .8 * l); R.faL.rotation.set(.5, 0, 0); R.faR.rotation.set(.7, 0, 0); const kn = lerp(buckle * 1.1, .35, e); R.thL.rotation.set(kn * .8 + F[3] * .12, 0, -.12); R.shL.rotation.set(-kn * 1.4 - Math.abs(F[5]) * .3, 0, 0); R.thR.rotation.set(kn * .5, 0, .14); R.shR.rotation.set(-kn - Math.abs(F[6]) * .4, 0, 0); if (this.fallMode === 1) { const a = sstep(0, .38, this.t), b = sstep(.46, .98, this.t); R.hips.position.y = lerp(lerp(D.hip, D.shin + .07, a), .15 * D.g + .02, b); R.hips.rotation.set(-1.5 * b, 0, F[0] * .2 * b); R.thL.rotation.set(lerp(.12 * a, -.05, b), 0, -.1); R.thR.rotation.set(lerp(.05 * a, .1, b), 0, .12); R.shL.rotation.set(-lerp(1.62 * a, .25, b), 0, 0); R.shR.rotation.set(-lerp(1.55 * a, .5, b), 0, 0); R.torso.rotation.set(-.35 * a * (1 - b) + F[1] * .2 * b, F[2] * .3 * b, F[3] * .2); R.uaL.rotation.set(1.9 * b + .1, 0, -.35 - .5 * b); R.uaR.rotation.set(.5 * b, 0, .3 + .3 * b); }
       else if (this.fallMode === 2) { const s2 = this.fallS; R.hips.rotation.set(this.fall * .25 * e, s2 * 1.1 * e, s2 * 1.46 * e); R.hips.position.y = lerp(D.hip, .19 * D.g + .02, clamp(e * 1.02)); R.torso.rotation.set(-.3 * e, F[2] * .3, -s2 * .22 * e); R.thL.rotation.set(.7 * e, 0, -.1); R.thR.rotation.set(.25 * e, 0, .1); R.shL.rotation.set(-1.0 * e, 0, 0); R.shR.rotation.set(-.7 * e, 0, 0); R.uaL.rotation.set(1.1 * e, 0, -.3); R.uaR.rotation.set(.8 * e, 0, .4); }
       else if (this.fallMode === 3) { R.hips.rotation.y += this.fallS * 1.5 * e; R.torso.rotation.y += this.fallS * .5 * l; R.thL.rotation.x += .5 * Math.sin(k * PI); R.uaR.rotation.x += 1.2 * Math.sin(k * PI); }
       jaw = .6; if (!this.pooled && this.t > .75) { this.pooled = true; H.G.blood.add({ x: this.pos.x, y: Physics.support(this.pos.x, this.pos.z, .1, this.pos.y + .1, .2), z: this.pos.z }, 0, 1, 0, rand(1.3, 2.0) * D.g ** .5, undefined, .35); } } else this.pooled = false;
     if (!this.dead) jaw = this.creep(dt, H, ty, jaw);
-    R.jaw.rotation.x = -jaw * .5; const cu = this.state === 'attack' || this.state === 'charge' ? .15 : .35 + .25 * Math.sin(tm * 1.9); R.fgL.rotation.z = cu * (1 - ag * .5); R.fgR.rotation.z = -cu * (1 - ag * .4); R.hdL.rotation.set(.12 + ag * .35, 0, .12); R.hdR.rotation.set(.12 + ag * .35 * Math.sin(tm + 2), 0, -.12); R.head.scale.setScalar(this.headless ? .001 : 1); R.curve(); R.root.updateMatrixWorld(true); if (!this._skipIK) this.plant(dt); else { this.drop = 0; R.thL.rotation.set(fw * .55, 0, 0); R.shL.rotation.set(-Math.max(0, -fw) * .7 - .1, 0, 0); R.thR.rotation.set(-fw * .55, 0, 0); R.shR.rotation.set(-Math.max(0, fw) * .7 - .1, 0, 0); R.root.updateMatrixWorld(true); }
+    R.jaw.rotation.x = -jaw * .5; R.fgL.rotation.z = cuL * (1 - ag * .35); R.fgR.rotation.z = -cuR * (1 - ag * .35); R.hdL.rotation.set(hxL, 0, hzL); R.hdR.rotation.set(hxR, 0, hzR); R.head.scale.setScalar(this.headless ? .001 : 1); R.curve(); R.root.updateMatrixWorld(true); if (!this._skipIK) this.plant(dt); else { this.drop = 0; R.thL.rotation.set(fw * .55, 0, 0); R.shL.rotation.set(-Math.max(0, -fw) * .7 - .1, 0, 0); R.thR.rotation.set(-fw * .55, 0, 0); R.shR.rotation.set(-Math.max(0, fw) * .7 - .1, 0, 0); R.root.updateMatrixWorld(true); }
     this.headW.set(0, .115 * D.head, -.01).applyMatrix4(R.head.matrixWorld); this.hipW.setFromMatrixPosition(R.hips.matrixWorld); this.chestW.set(0, D.torso * .72 - R.cy, 0).applyMatrix4(R.chest.matrixWorld);
   }
   /** Own random stream: posing must not disturb the simulation's. */
@@ -304,19 +407,38 @@ class Zombie {
   /** Additive accents over the finished pose: stillness, a gaze that stays on you, neck snaps, shoulder jerks, the jaw before a lunge. Upper body only. Returns the jaw opening. */
   creep(dt, H, ty, jaw) {
     const R = this.rig, G = H.G, P = G.player, tr = R.torso.rotation, hr = R.head.rotation, hunt = this.state === 'chase' || this.state === 'attack' || this.state === 'charge', calm = this.stagger <= 0 && this.flinch <= .05 && this.stun <= 0 && this.state !== 'climb', dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z, d = Math.hypot(dx, dz), a = angDiff(this.yaw, Math.atan2(-dx, -dz)), live = P.alive && G.state === 'PLAYING';
-    // a stalker you are looking at stops moving altogether
+    // a stalker you are looking at (or prowling between twitchy bursts) stops moving altogether
     let look = 0; if (ty === 'stalker' && live && this.spd < .5 && d < 20 && d > 2.5) { const c = G.cam, e = c.matrixWorld.elements, ex = this.pos.x - c.position.x, ez = this.pos.z - c.position.z; look = this.sees && -(ex * e[8] + ez * e[10]) / (Math.hypot(ex, ez) || 1) > .94 ? 1 : 0; }
-    this.frz = damp(this.frz, look || this.still || (this.state === 'idle' && this.spd < .15) ? 1 : 0, look ? 14 : 3, dt); const fz = this.frz;
-    if (d > 34 && !this.still) return jaw;
+    if (ty === 'stalker' && calm && !look && this.state !== 'attack') {
+      if (this._stkQT === undefined) this._stkQT = this.hr() * 1.4;
+      if ((this._stkQT -= dt) <= 0) {
+        if (this._stkStill) { this._stkStill = 0; this._stkQT = .85 + this.hr() * 1.8; this.snH = .18; this.sny = (this.hr() - .5) * .9; this.snz = (this.hr() - .5) * .65; this.shr = this.hr() < .5 ? -1 : 1; this.jk = .75; }
+        else { this._stkStill = this.sees && d < 24 ? 2 : 1; this._stkQT = .45 + this.hr() * 1.15; }
+      }
+    } else this._stkStill = 0;
+    const isStill = this.still || this._stkStill || 0;
+    this.frz = damp(this.frz, look || (isStill && this.spd < 1.2) || (this.state === 'idle' && this.spd < .15) ? 1 : 0, look || isStill ? 16 : 3, dt); const fz = this.frz;
+    if (d > 34 && !isStill) return jaw;
+    // head-first notice reflex: when spotting/alerting, the head snaps toward you before the shoulders turn
+    const wasSee = this._wasSee || false, wasHunt = this._wasHunt || false; this._wasSee = !!this.sees; this._wasHunt = hunt || this.state === 'seek';
+    if (calm && live && d < 28 && ((this.sees && !wasSee) || ((hunt || this.state === 'seek') && !wasHunt))) {
+      this.noticeT = 1; this.noticeA = clamp(a, -1.25, 1.25); this.noticeS = a >= 0 ? 1 : -1; this.jawA = Math.max(this.jawA, .55);
+    }
+    this.noticeT = Math.max(0, (this.noticeT || 0) - dt * (ty === 'runner' || ty === 'stalker' ? 1.55 : .95));
+    const nK = this.noticeT > 0 ? sstep(0, 1, this.noticeT) : 0, nLag = this.noticeT > .55 ? sstep(.55, 1, this.noticeT) : 0;
     // neck and shoulder spasms: long rests while idle, crowded together when hunting
-    if ((this.snT -= dt) <= 0) { const big = this.hr(); this.snT = (hunt ? .7 + this.hr() * 2.4 : 2.5 + this.hr() * 8) * (ty === 'brute' ? 1.7 : ty === 'runner' ? .7 : 1); if (calm && !look && !this.still) { this.snH = hunt ? .1 + this.hr() * .2 : .25 + this.hr() * 1.5; this.sny = (this.hr() - .5) * (hunt ? .5 : .95); this.snz = (this.hr() - .5) * (.45 + big * .45); if (big > .45) { this.shr = this.hr() < .5 ? -1 : 1; this.jk = .5 + this.hr() * .5; } } }
-    if ((this.snH -= dt) <= 0) this.sny = this.snz = 0; this.jk = Math.max(0, this.jk - dt * 3.6); const k = ty === 'brute' ? .55 : 1, sy = spr(this, 'cr1', this.sny * k, this.snH > 0 ? 6.5 : 1.1, .55, dt), sz = spr(this, 'cr2', this.snz * k, this.snH > 0 ? 7 : .9, .5, dt), j = Math.sin(this.jk * PI) * this.jk * k * this.shr;
-    // the head stays on you while the body beneath it moves
-    const near = live && d < 24 && Math.abs(a) < 2 && calm ? 1 - sstep(15, 24, d) * (this.still ? 0 : 1) : 0, wk = hunt ? .85 : this.still ? (this.still > 1 ? 1 : .0) : this.wake ? .3 : .6; this.gx = damp(this.gx, near * wk, hunt ? 5 : .9, dt); this.gz = damp(this.gz, near && !hunt ? (this.side || 1) * .46 * wk : this.still > 1 ? .34 * this.side : 0, .55, dt);
-    if (this.still) hr.x = lerp(hr.x, -.06, fz); const by = hr.y, bz = hr.z, bx = hr.x; tr.y += j * .2; tr.z += j * .11; tr.x -= Math.abs(j) * .06; R[this.shr > 0 ? 'uaR' : 'uaL'].rotation.z += j * .34; R[this.shr > 0 ? 'faR' : 'faL'].rotation.x += Math.abs(j) * .4;
+    if ((this.snT -= dt) <= 0) { const big = this.hr(); this.snT = (hunt ? .65 + this.hr() * 2.1 : 2.2 + this.hr() * 7) * (ty === 'brute' ? 1.7 : ty === 'runner' ? .65 : ty === 'stalker' ? .55 : 1); if (calm && !look && !isStill) { this.snH = hunt ? .1 + this.hr() * .2 : .25 + this.hr() * 1.4; this.sny = (this.hr() - .5) * (hunt ? .55 : .95); this.snz = (this.hr() - .5) * (.48 + big * .48); if (big > .42) { this.shr = this.hr() < .5 ? -1 : 1; this.jk = .55 + this.hr() * .45; } } }
+    if ((this.snH -= dt) <= 0) this.sny = this.snz = 0; this.jk = Math.max(0, this.jk - dt * 3.8); const k = ty === 'brute' ? .55 : 1, sy = spr(this, 'cr1', this.sny * k, this.snH > 0 ? 7.5 : 1.1, .52, dt), sz = spr(this, 'cr2', this.snz * k, this.snH > 0 ? 8 : .9, .48, dt), j = Math.sin(this.jk * PI) * this.jk * k * this.shr;
+    // the head stays on you while the body beneath it moves (snapping fast on notice)
+    const near = live && d < 24 && Math.abs(a) < 2.2 && calm ? 1 - sstep(15, 24, d) * (isStill ? 0 : 1) : 0, wk = hunt || nK > 0 ? .95 : isStill ? (isStill > 1 ? 1 : .0) : this.wake ? .3 : .6;
+    this.gx = damp(this.gx, near * wk, nK > 0 ? 20 : hunt ? 6.5 : 1.1, dt); this.gz = damp(this.gz, near && !hunt ? (this.side || 1) * .46 * wk : isStill > 1 ? .34 * this.side : 0, .65, dt);
+    if (isStill) hr.x = lerp(hr.x, -.06, fz); const by = hr.y, bz = hr.z, bx = hr.x;
+    // shoulders trail behind the snapping head when first noticing the player
+    tr.y += j * .22 - clamp(a, -.6, .6) * nLag * (ty === 'brute' ? .55 : .42); tr.z += j * .12; tr.x -= Math.abs(j) * .06; R[this.shr > 0 ? 'uaR' : 'uaL'].rotation.z += j * .34; R[this.shr > 0 ? 'faR' : 'faL'].rotation.x += Math.abs(j) * .4;
     if (!hunt && ty !== 'stalker') { const s = this.side || 1, q = fz * k; tr.z += s * .09 * q; tr.x -= .05 * q; R[s > 0 ? 'uaL' : 'uaR'].rotation.x -= .1 * q; }     // standing, but hung crooked off its own spine
-    if (look) { tr.x -= .14 * fz; R.uaL.rotation.x += .1 * fz; R.uaR.rotation.x += .1 * fz; } const ty2 = lerp(by, clamp(a, -1.05, 1.05) - tr.y, this.gx) + sy + j * -.1, tz = bz * (1 - this.gx * .45) + sz + this.gz;
-    hr.y = clamp(ty2, Math.min(by, -.95), Math.max(by, .95)); hr.z = clamp(tz, Math.min(bz, -.58), Math.max(bz, .58)); hr.x = clamp(bx + (look ? .14 * fz : 0) + Math.abs(sz) * .12, Math.min(bx, -.62), Math.max(bx, .85));
+    if (look) { tr.x -= .14 * fz; R.uaL.rotation.x += .1 * fz; R.uaR.rotation.x += .1 * fz; }
+    const limY = nK > 0 ? 1.18 : .95, ty2 = lerp(by, clamp(a, -1.15, 1.15) - tr.y, this.gx) + sy + j * -.1, tz = bz * (1 - this.gx * .45) + sz + this.gz + (this.noticeS || 0) * .22 * nLag;
+    hr.y = clamp(ty2, Math.min(by, -limY), Math.max(by, limY)); hr.z = clamp(tz, Math.min(bz, -.62), Math.max(bz, .62)); hr.x = clamp(bx + (look ? .14 * fz : 0) + Math.abs(sz) * .12 + nK * .06, Math.min(bx, -.62), Math.max(bx, .88));
     // slack at rest, working while it hunts, wide before the bite
     const bite = hunt && live ? 1 - sstep(this.T.reach + .5, this.T.reach + 2.1, d) : 0; this.jw = damp(this.jw || 0, bite, bite ? 7 : 3, dt); return Math.max(jaw, (calm ? .26 : .1) + Math.abs(sy) * .35, this.jw * (1.12 + .1 * Math.sin(H.time * 17 + this.i)));
   }
@@ -1078,7 +1200,7 @@ function rayCapsule(o, d, a, b, r) {   // closest approach between ray and segme
 class Horde {
   constructor(scene, G) {
     this.G = G; this.pool = Array.from({ length: MAXZ }, (_, i) => new Zombie(i)); this.time = 0; this.lastKnown = new V3(); this.alertCd = 0; this.mesh = {};
-    this.geo = {}; for (const t in ZT) this.geo[t] = Array.from({ length: VARIANTS[t] }, (_, v) => [0, 1, 2].map(l => buildBody(t, v, l))); this.scene = scene; this.skins = []; this.lodK = 1; this.fr = new THREE.Frustum();
+    this.geo = {}; for (const t in ZT) this.geo[t] = Array.from({ length: VARIANTS[t] }, (_, v) => [0, 1, 2].map(l => buildBody(t, v, l))); this.shape = {}; for (const t in ZT) this.shape[t] = zombieGeo(t) ?? this.geo[t]; this.scene = scene; this.skins = []; this.lodK = 1; this.fr = new THREE.Frustum();
     this.eyes = new THREE.InstancedMesh(SphG(.0125, 6, 5), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }), MAXZ * 2); this.eyes.count = 0; this.eyes.setColorAt(0, _c1.set(0xffffff));
     this.pf = new FlowField(); this.nf = [new FlowField(), new FlowField(), new FlowField()]; this.nfN = 0; this.fieldCd = 0; this.pfT = 0; this.fr = 0; this.climbN = 0; this._swM = []; this._swG = [];
   }
@@ -1096,8 +1218,8 @@ class Horde {
   }
   /** One SkinnedMesh per zombie slot; geometry (archetype, variant, LOD) and skeleton are swapped in place. */
   meshFor(z) {
-    if (!z.mesh) { const m = z.mesh = new THREE.SkinnedMesh(this.geo.shambler[0][2], bodyMat(false)); m.bindMode = 'detached'; m.bind(new THREE.Skeleton(z.rig.bones, z.rig.skeleton().boneInverses.map(x => x.clone())), new THREE.Matrix4()); m.matrixAutoUpdate = false; m.castShadow = m.receiveShadow = true; m.boundingSphere = new THREE.Sphere(new V3(), 1.7); this.scene.add(m); this.skins.push(m); }
-    const m = z.mesh; if (z.dirty) { z.dirty = false; const L = z.look, u = m.material.userData.u; const inv = Rig.inv[z.type] || (z.rig.skeleton(), Rig.inv[z.type]); if (inv && m.skeleton) for (let i = 0; i < m.skeleton.boneInverses.length; i++) m.skeleton.boneInverses[i].copy(inv[i]); u.uSkin.value.set(L.skin).multiplyScalar(L.k); u.uT1.value.set(L.t1).multiplyScalar(L.k * .58); u.uT2.value.set(z.type === 'stalker' ? 0x463c32 : L.t2).multiplyScalar(L.k * .7); u.uHair.value.set(L.hair); u.uStk.value = z.type === 'stalker' ? 1 : 0; { const D = z.rig.D, H = D.head; u.uHS.value = H; u.uEC.value.set(.0315 * H, D.hip + .08 + D.torso + D.neck + .119 * H, (z.type === 'brute' ? -.05 : 0) - .077 * H); u.uBr.value = z.type === 'brute' ? 1 : 0; } u.uSeed.value = L.seed; u.uBlood.value = L.blood; u.uTear.value = L.tear; } return m;
+    if (!z.mesh) { const m = z.mesh = new THREE.SkinnedMesh(this.shape[z.type][0][2], bodyMat(false)); m.bindMode = 'detached'; m.bind(new THREE.Skeleton(z.rig.bones, z.rig.skeleton().boneInverses.map(x => x.clone())), new THREE.Matrix4()); m.matrixAutoUpdate = false; m.castShadow = m.receiveShadow = true; m.boundingSphere = new THREE.Sphere(new V3(), 1.7); this.scene.add(m); this.skins.push(m); }
+    const m = z.mesh; if (z.dirty) { z.dirty = false; const real = dressZombie(m, z), L = z.look, u = m.material.userData.u; const inv = Rig.inv[z.type] || (z.rig.skeleton(), Rig.inv[z.type]); if (inv && m.skeleton) for (let i = 0; i < m.skeleton.boneInverses.length; i++) m.skeleton.boneInverses[i].copy(inv[i]); if (real) return m; u.uSkin.value.set(L.skin).multiplyScalar(L.k); u.uT1.value.set(L.t1).multiplyScalar(L.k * .58); u.uT2.value.set(z.type === 'stalker' ? 0x463c32 : L.t2).multiplyScalar(L.k * .7); u.uHair.value.set(L.hair); u.uStk.value = z.type === 'stalker' ? 1 : 0; { const D = z.rig.D, H = D.head; u.uHS.value = H; u.uEC.value.set(.0315 * H, D.hip + .08 + D.torso + D.neck + .119 * H, (z.type === 'brute' ? -.05 : 0) - .077 * H); u.uBr.value = z.type === 'brute' ? 1 : 0; } u.uSeed.value = L.seed; u.uBlood.value = L.blood; u.uTear.value = L.tear; } return m;
   }
   shadowGeo(on) {
     if (on) {
@@ -1105,7 +1227,7 @@ class Horde {
       for (const z of this.pool) {
         if (!z.active || !z.mesh || !z.mesh.castShadow || !z.mesh.visible) continue;
         const dx = z.pos.x - C.x, dz = z.pos.z - C.z, l = dx * dx + dz * dz < nearD2 ? 1 : 2;
-        const g2 = this.geo[z.type][Math.min(z.look.v, this.geo[z.type].length - 1)][l];
+        const g2 = this.shape[z.type][Math.min(z.look.v, this.shape[z.type].length - 1)][l];
         if (z.mesh.geometry !== g2) { this._swM.push(z.mesh); this._swG.push(z.mesh.geometry); z.mesh.geometry = g2; }
       }
     } else {
@@ -1122,7 +1244,7 @@ class Horde {
       let lod = 2;
       if (inF && d < nearD && lod0N < 6) { lod = 0; lod0N++; }
       else if (inF && d < midD) lod = 1;
-      m.visible = true; m.geometry = this.geo[z.type][Math.min(z.look.v, this.geo[z.type].length - 1)][lod];
+      m.visible = true; m.geometry = this.shape[z.type][Math.min(z.look.v, this.shape[z.type].length - 1)][lod];
       m.boundingSphere.center.set(z.pos.x, z.pos.y + 1, z.pos.z); m.boundingSphere.radius = 1.7 * Math.max(1, z.h / 1.75);
       m.castShadow = d < 15; const u = m.material.userData.u; u.uStump.value = z.headless ? 1 : 0;
     }

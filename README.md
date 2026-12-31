@@ -8,6 +8,10 @@ The army will burn District 4 in nineteen days, because nobody inside has answer
 
 ## Play
 
+**[Play it in your browser](https://hilaytrivedi.github.io/nightfall-protocol-game/)**
+
+Or play offline:
+
 1. Get the files:
    ```
    git clone https://github.com/HILAYTRIVEDI/nightfall-protocol-game.git
@@ -58,7 +62,7 @@ On a MacBook Air M2, High runs at 57 to 59 fps in ordinary night play and drops 
 
 ## For developers
 
-The source is plain JavaScript modules in `js/`, using Three.js r170. Models, textures and sound effects are generated in code.
+The source is plain JavaScript modules in `js/`, using Three.js r170. The city, textures and sound effects are generated in code; people, zombies and some camp props are prepared models (see `CREDITS.md`).
 
 ```
 python3 -m http.server 8090     # then open http://127.0.0.1:8090/index.html
@@ -68,5 +72,6 @@ npm install && npm run build    # repack everything into "Nightfall Protocol.htm
 ## Credits
 
 - Built by [Hilay Trivedi](https://github.com/HILAYTRIVEDI) with Claude.
+- People, zombies and hands: [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) (MIT). Some props and surfaces: [Poly Haven](https://polyhaven.com) (CC0). Full list in `CREDITS.md`.
 - [Three.js](https://threejs.org) (MIT). Fonts: Cinzel and Oswald (OFL), Special Elite (Apache 2.0). Licence texts are in `vendor/`.
 - Character voices are AI-generated with Fish Audio. Please do not reuse the clips in `audio/` commercially.

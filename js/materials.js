@@ -158,6 +158,7 @@ const U = {                                                 // uniforms shared b
     #ifdef NP_VM
       reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(1.3)); reflectedLight.indirectDiffuse += diffuseColor.rgb * uVM * (.25 + .75*clamp(normal.y*.55+normal.z*.5+.1,0.0,1.0));
     #endif
+    #ifndef NP_BAKE
     if (abs(vNPW.x-22.)<13. && abs(vNPW.z-21.5)<13. && (uStn.x+uStn.y)>0.) {
       vec3 wn_ = normalize((vec4(normal,0.)*viewMatrix).xyz); float stnA = 0.;
       vec3 sd0 = vec3(18.3,2.08,16.5)-vNPW; float sq0 = dot(sd0,sd0); if (sq0<33.64) { float f0 = 1.-sq0/33.64; stnA += f0*f0*clamp(dot(wn_, sd0*inversesqrt(max(sq0,1e-4)))*.48+.52, 0., 1.); }
@@ -165,6 +166,7 @@ const U = {                                                 // uniforms shared b
       vec3 sd2 = vec3(16.1,2.25,25.6)-vNPW; float sq2 = dot(sd2,sd2); if (sq2<33.64) { float f2 = 1.-sq2/33.64; stnA += f2*f2*clamp(dot(wn_, sd2*inversesqrt(max(sq2,1e-4)))*.48+.52, 0., 1.); }
       reflectedLight.directDiffuse += max(material.diffuseColor, diffuseColor.rgb*.18) * (stnA * (1.-npIn) * (uStn.x*vec3(.80,.84,.92) + uStn.y*vec3(1.0,.62,.28)));
     }
+    #endif
   #endif`;
 }
 /** Give a light a shadow map whose depth can be compared by the GPU's own filter. */
@@ -175,8 +177,11 @@ function shadowTarget(light, size, slot) {
 }
 /** Every lit material goes through here so it receives the world-occlusion patch. */
 function mat(opts, defines) {
-  const m = new THREE.MeshStandardMaterial(opts);
-  Object.assign(m.defines, { USE_WAO: '' }, defines);
+  return patch(new THREE.MeshStandardMaterial(opts), defines);
+}
+/** The same patch for a material made elsewhere (camp kit, loaded from glTF). */
+function patch(m, defines) {
+  Object.assign(m.defines ??= {}, { STANDARD: '', USE_WAO: '' }, defines);
   m.onBeforeCompile = (s) => { s.uniforms.uAO = U.uAO; s.uniforms.uPLIn = U.uPLIn; s.uniforms.uVM = U.uVM; s.uniforms.uNoise = U.uNoise; s.uniforms.uWet = U.uWet; s.uniforms.uTime = U.uTime; s.uniforms.uStn = U.uStn; s.uniforms.uSunSh = U.uSunSh; s.uniforms.uTorSh = U.uTorSh; for (const k of ['uPrev', 'uPVP', 'uPCam', 'uRain', 'uSSR', 'uSkyH', 'uSkyT']) s.uniforms[k] = U[k]; };
   return m;
 }
@@ -556,4 +561,4 @@ function buildMaterials() {
 }
 
 
-export { HALF, M, N_POINT, N_POOL, SOFT, TILE, U, bodyMat, buildMaterials, mat, shadowTarget };
+export { HALF, M, N_POINT, N_POOL, SOFT, TILE, U, bodyMat, buildMaterials, mat, patch, shadowTarget };
